@@ -245,6 +245,12 @@ function startWorker(id) {
   spawn(process.execPath, [__filename, '--work', id], { detached: true, stdio: 'ignore', env: ENV }).unref();
 }
 
+function snipApp() {
+  if (!MAC) return null;
+  for (const p of ['/Applications/Snip.app', path.join(HOME, 'Applications', 'Snip.app')]) if (fs.existsSync(p)) return p;
+  return null;
+}
+
 function validDir(d) {
   try { return d && fs.statSync(d).isDirectory() ? d : null; } catch { return null; }
 }
@@ -297,11 +303,18 @@ async function handle(msg) {
     case 'grab': return grab(msg);
     case 'probe': return probe(msg);
     case 'status':
-      return { ok: true, jobs: allJobs().slice(0, 20).map(({ media, userAgent, ...j }) => ({ ...j, streams: (media || []).length })) };
+      return { ok: true, snip: snipApp(), jobs: allJobs().slice(0, 20).map(({ media, userAgent, ...j }) => ({ ...j, streams: (media || []).length })) };
     case 'cancel':
       if (job?.pid && isOurWorker(job.pid, job.id)) { try { process.kill(-job.pid, 'SIGTERM'); } catch { try { process.kill(job.pid, 'SIGTERM'); } catch {} } }
       if (job) { job.status = 'cancelled'; job.step = 'Cancelled'; writeJob(job); }
       return { ok: true };
+    case 'edit': {
+      // Opens a finished download in Snip, the trim and crop app, when it is installed.
+      const app = snipApp();
+      if (!app || !job?.file || !fs.existsSync(job.file)) return { ok: false, error: 'Snip is not installed' };
+      spawnSync('open', ['-a', app, job.file]);
+      return { ok: true };
+    }
     case 'reveal':
       if (job?.file && fs.existsSync(job.file)) openPath(job.file, true);
       else openPath(job?.outDir || OUT_DIR);

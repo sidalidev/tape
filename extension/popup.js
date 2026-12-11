@@ -4,6 +4,7 @@ const VERSION = chrome.runtime.getManifest().version;
 const host = (payload) => chrome.runtime.sendMessage({ type: 'host', payload });
 let tab;
 let lastJobs = [];
+let snipInstalled = false;
 
 // ---- Formatting ----
 const fmtBytes = (b) => {
@@ -96,6 +97,7 @@ function renderJobs(jobs) {
       ${j.status === 'failed' && j.error ? `<div class="err">${esc(j.error)}</div>` : ''}
       <div class="actions">
         ${active ? '<button data-a="cancel">Cancel</button>' : ''}
+        ${j.status === 'done' && snipInstalled && !j.items ? '<button data-a="edit" title="Trim or crop in Snip">Edit</button>' : ''}
         ${j.status === 'done' ? '<button data-a="reveal">Show in folder</button>' : ''}
         ${['failed', 'cancelled'].includes(j.status) ? '<button data-a="retry">Retry</button>' : ''}
         ${j.status === 'failed' ? '<button data-a="copy">Copy error</button>' : ''}
@@ -119,6 +121,7 @@ async function refresh() {
       : `Helper not reachable: ${esc(res?.error || 'unknown')}`}</div>`;
     return;
   }
+  snipInstalled = !!res.snip;
   renderJobs(res.jobs);
 }
 
