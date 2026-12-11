@@ -1,0 +1,167 @@
+// Tape: remembers the video streams each tab plays, and talks to the local helper, which
+// downloads with yt-dlp using this browser's own cookies.
+
+const HOST = 'dev.sidali.tape';
+const MEDIA_EXT = /\.(m3u8|mpd|mp4|webm|m4v|mov)(\?|#|$)/i;
+const SEGMENT = /\.(ts|m4s|aac|vtt)(\?|#|$)|\/seg[-_]?\d+|\/chunk[-_]?\d+|[?&](range|bytes)=/i;
+const MEDIA_TYPE = /^(video\/|application\/(x-)?mpegurl|application\/vnd\.apple\.mpegurl|application\/dash\+xml)/i;
+const ACTIVE = new Set(['starting', 'downloading', 'merging']);
+const VERSION = chrome.runtime.getManifest().version;
+
+const key = (tabId) => `media:${tabId}`;
+const call = (msg) => chrome.runtime.sendNativeMessage(HOST, msg);
+
+// Which browser we run in, so yt-dlp reads the right cookie store.
+async function browserName() {
+  if (navigator.brave && (await navigator.brave.isBrave())) return 'brave';
+  const brands = (navigator.userAgentData?.brands || []).map((b) => b.brand);
+  if (brands.includes('Microsoft Edge')) return 'edge';
+  if (brands.includes('Opera')) return 'opera';
+  if (brands.includes('Vivaldi')) return 'vivaldi';
+  if (brands.includes('Google Chrome')) return 'chrome';
+  if (brands.includes('Chromium')) return 'chromium';
+  return 'chrome';
+}
+
+async function context() {
+  const { subtitles = true, outDir = '' } = await chrome.storage.local.get(['subtitles', 'outDir']);
+  return { userAgent: navigator.userAgent, browser: await browserName(), lang: navigator.language, subtitles, outDir };
+}
+
+// ---- Stream detection ----
+async function remember(d, type) {
+  const { tabId, url } = d;
+  if (tabId < 0 || SEGMENT.test(url)) return;
+  // The frame that played it (an embedded player): its URL is often the Referer the server expects.
+  let frameUrl = null;
+  if (d.frameId > 0) {
+    try { frameUrl = (await chrome.webNavigation.getFrame({ tabId, frameId: d.frameId }))?.url || null; } catch {}
+  }
+  const k = key(tabId);
+  const list = (await chrome.storage.session.get(k))[k] || [];
+  if (list.some((m) => m.url === url)) return;
+  list.push({ url, type, at: Date.now(), initiator: d.initiator || null, frameUrl });
+  await chrome.storage.session.set({ [k]: list.slice(-30) });
+}
+
+chrome.webRequest.onHeadersReceived.addListener(
+  (d) => {
+    const ct = (d.responseHeaders || []).find((h) => h.name.toLowerCase() === 'content-type')?.value || '';
+    if (MEDIA_TYPE.test(ct) || MEDIA_EXT.test(d.url)) remember(d, ct.split(';')[0]);
+  },
+  { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] },
+  ['responseHeaders']
+);
+
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.url) chrome.storage.session.remove(key(tabId));
+});
+chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(key(tabId)));
+
+const streamsOf = async (tabId) => (await chrome.storage.session.get(key(tabId)))[key(tabId)] || [];
+
+async function grabTab(tab, quality, playlist) {
+  const res = await call({
+    cmd: 'grab',
+    playlist: playlist || null,
+    pageUrl: tab.url,
+    title: tab.title || '',
+    media: await streamsOf(tab.id),
+    quality: quality || '1080', // default: 1080p when offered, else the best below it, else the best
+    ...(await context()),
+  });
+  watch();
+  return res;
+}
+
+// ---- Badge: overall progress, polled while something runs ----
+let watching = false;
+async function watch() {
+  if (watching) return;
+  watching = true;
+  try {
+    for (;;) {
+      const res = await call({ cmd: 'status' }).catch(() => null);
+      const active = (res?.jobs || []).filter((j) => ACTIVE.has(j.status));
+      if (!active.length) {
+        const last = res?.jobs?.[0];
+        const recentFail = last && last.status === 'failed' && Date.now() - last.updatedAt < 60000;
+        chrome.action.setBadgeText({ text: recentFail ? '!' : '' });
+        chrome.action.setBadgeBackgroundColor({ color: '#C0392B' });
+        break;
+      }
+      const pct = Math.floor(active.reduce((s, j) => s + (j.percent || 0), 0) / active.length);
+      chrome.action.setBadgeText({ text: active.length > 1 ? `${active.length}↓` : `${pct}%` });
+      chrome.action.setBadgeBackgroundColor({ color: '#B5653A' });
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  } finally {
+    watching = false;
+  }
+}
+
+// ---- Updates: once a day, applied when nothing is downloading ----
+async function checkForUpdate({ apply = true } = {}) {
+  const res = await call({ cmd: 'check-update', version: VERSION }).catch((e) => ({ ok: false, error: e.message }));
+  await chrome.storage.local.set({ update: { ...res, checkedAt: Date.now() } });
+  if (apply && res?.ok && res.available) return applyUpdate();
+  return res;
+}
+
+async function applyUpdate() {
+  const res = await call({ cmd: 'update' }).catch((e) => ({ ok: false, error: e.message }));
+  if (res?.ok) {
+    await chrome.storage.local.set({ justUpdated: res.version, update: null });
+    chrome.runtime.reload();
+  }
+  return res;
+}
+
+chrome.alarms.create('update-check', { periodInMinutes: 24 * 60, delayInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'update-check') checkForUpdate();
+});
+
+// ---- Keyboard shortcut: download without opening the panel ----
+chrome.commands.onCommand.addListener(async (cmd) => {
+  if (cmd !== 'grab-now') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.url?.startsWith('http')) grabTab(tab).catch(() => chrome.action.setBadgeText({ text: '!' }));
+});
+
+// ---- Messages from the panel ----
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  (async () => {
+    try {
+      if (msg.type === 'grab') {
+        reply(await grabTab(await chrome.tabs.get(msg.tabId), msg.quality, msg.playlist));
+      } else if (msg.type === 'probe') {
+        const tab = await chrome.tabs.get(msg.tabId);
+        reply(await call({ cmd: 'probe', pageUrl: tab.url, media: await streamsOf(tab.id), ...(await context()) }));
+      } else if (msg.type === 'streams') {
+        reply(await streamsOf(msg.tabId));
+      } else if (msg.type === 'choose-folder') {
+        // Runs here, not in the panel: the panel closes when the folder dialog takes focus.
+        const { outDir = '' } = await chrome.storage.local.get('outDir');
+        const res = await call({ cmd: 'choose-folder', dir: outDir });
+        if (res?.ok && res.dir) await chrome.storage.local.set({ outDir: res.dir });
+        reply(res);
+      } else if (msg.type === 'open-folder') {
+        const { outDir = '' } = await chrome.storage.local.get('outDir');
+        reply(await call({ cmd: 'open-folder', dir: outDir }));
+      } else if (msg.type === 'update') {
+        reply(await applyUpdate());
+      } else {
+        const res = await call(msg.payload);
+        if (msg.payload.cmd === 'retry') watch();
+        reply(res);
+      }
+    } catch (e) {
+      reply({ ok: false, error: e?.message || String(e) });
+    }
+  })();
+  return true;
+});
+
+chrome.runtime.onStartup.addListener(watch);
+watch();

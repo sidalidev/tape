@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Tape",
+  "version": "0.5.0",
+  "description": "Download the video you are watching, in one click, with your own browser session.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwUFf0foTnBWKKR8WyuvyCZin2vGjm5VPYNNxKeFq86QJZOPsl/3/MAERMimfn6hKDoOZhAA65tZ0A+W3mMLuGMiBFAyKE2wwjqn7ALPtk+nkpvX1onemg3/u5xQR8WsUewLHCvr1g9RKf3DMxhzW2rDakApAzxK1nUOQSsWZ1ANxhFtvkF6oNrXf23AzB2Y37ObFLv4+s9gpoRRyA3xP3JMdsSeFTczimej+fv4CR61BE0cFrOTRABVLivC7X1htBLt6hY/57uOVR+3wmZNmPgQv0p99WewuJBY/b9KG3+sF/TMFO10gpz9aYcv2hwNjMMrUz5atzUy0rzX95Fq46wIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "webRequest",
+    "webNavigation",
+    "storage",
+    "tabs",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Tape",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "commands": {
+    "grab-now": {
+      "suggested_key": {
+        "default": "Alt+Shift+D",
+        "mac": "Alt+Shift+D"
+      },
+      "description": "Download the video in this tab"
+    },
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+G",
+        "mac": "Alt+Shift+G"
+      },
+      "description": "Open the Tape panel"
+    }
+  }
+}
