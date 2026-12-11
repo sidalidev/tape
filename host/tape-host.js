@@ -427,7 +427,7 @@ function probeDuration(job, url, referer) {
 // Measures each stream the tab played, so the longest is tried first and short ads are left out.
 async function measureStreams(job) {
   const media = (job.media || []).filter((m) => publicHttpUrl(m.url) && !AD_URL.test(m.url));
-  if (media.length > 1) {
+  if (media.length) {
     await Promise.all(media.slice(-8).map(async (m) => {
       m.duration = await probeDuration(job, m.url, m.frameUrl) || await probeDuration(job, m.url, null);
     }));
@@ -438,6 +438,13 @@ async function measureStreams(job) {
   }
   log('streams', job.media.map((m) => `${new URL(m.url).host} ${m.duration ? Math.round(m.duration) + 's' : '?'}`).join(', '));
 }
+
+// The longest video the tab played. A result much shorter than it is a preview or an ad.
+const longestStream = (job) => Math.max(0, ...(job.media || []).map((m) => m.duration || 0));
+const tooShort = (job, duration) => {
+  const longest = longestStream(job);
+  return longest >= SHORT_AD && (!duration || duration < longest / 2);
+};
 
 function rank(m) {
   if (/mpegurl|\.m3u8/i.test(m.type + m.url)) return 0;
@@ -560,6 +567,10 @@ async function probe(msg, retried = false) {
     const audioSize = Math.max(0, ...(info.formats || []).filter((f) => f.vcodec === 'none' && f.acodec !== 'none')
       .map((f) => f.filesize || f.filesize_approx || 0));
     let duration = info.duration || null;
+    if (src.page && tooShort(job, duration)) {
+      errors.push(`${src.label}: only a ${Math.round(duration || 0)} s preview, the tab played a longer video`);
+      continue;
+    }
     // A plain video file says nothing about itself to yt-dlp: ask ffprobe.
     if (options.length === 1 && !options[0].height) {
       const ref = src.headers[0] === '--referer' ? src.headers[1] : null;
@@ -587,6 +598,11 @@ async function probe(msg, retried = false) {
 
 // Decodes a few seconds at the start, middle and end: a damaged file is caught here,
 // not when you sit down to watch it.
+function fileDuration(file) {
+  const r = spawnSync(BIN.ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { env: ENV, encoding: 'utf8' });
+  return parseFloat(r.stdout) || null;
+}
+
 function playable(file) {
   const probe = spawnSync(BIN.ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { env: ENV, encoding: 'utf8' });
   const duration = parseFloat(probe.stdout);
@@ -709,6 +725,11 @@ async function work(id) {
         r = { err };
         continue;
       }
+      if (tooShort(job, info.duration)) {
+        job.attempts.push(`Reading the page: only a ${Math.round(info.duration || 0)} s preview, trying the streams`);
+        r = { err: 'Only a preview on the page' };
+        continue;
+      }
       const infoFile = path.join(STATE_DIR, `${job.id}.info.json`);
       fs.writeFileSync(infoFile, raw);
       const subs = job.subtitles && job.quality !== 'audio' ? pickSubtitles(info, job.lang) : null;
@@ -729,6 +750,11 @@ async function work(id) {
       r = await runYtdlp(job, [...common, ...args], src.label);
     }
     if (readJob(id)?.status === 'cancelled') return;
+    if (r.code === 0 && job.file && tooShort(job, fileDuration(job.file))) {
+      r = { code: 1, err: `Got a ${Math.round(fileDuration(job.file) || 0)} s clip instead of the video` };
+      if (path.resolve(job.file).startsWith(path.resolve(dir) + path.sep)) fs.rmSync(job.file, { force: true });
+      job.file = null;
+    }
     if (r.code === 0 && job.file && !playable(job.file)) {
       r = { code: 1, err: 'The downloaded file is damaged' };
       if (path.resolve(job.file).startsWith(path.resolve(dir) + path.sep)) fs.rmSync(job.file, { force: true });
