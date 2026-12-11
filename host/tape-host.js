@@ -405,6 +405,40 @@ function publicHttpUrl(u) {
   return true;
 }
 
+// Video ads play as streams of their own, often before the real video. They come from known ad
+// servers, or they are short: the video you want is the long one.
+const AD_URL = /(doubleclick|googlesyndication|googleads|imasdk|adservice|adnxs|exoclick|exosrv|exdynsrv|trafficjunky|trafficstars|juicyads|adtng|tsyndicate|realsrv|magsrv|popads|propellerads|adsterra|clickadu|hilltopads|[/._-]vast[/._?-]|pre-?roll|\/ads?\/)/i;
+const SHORT_AD = 60;
+
+function probeDuration(job, url, referer) {
+  return new Promise((resolve) => {
+    const args = ['-v', 'error', ...(job.userAgent ? ['-user_agent', job.userAgent] : []),
+      ...(referer ? ['-headers', `Referer: ${referer}\r\n`] : []),
+      '-show_entries', 'format=duration', '-of', 'csv=p=0', url];
+    const p = spawn(BIN.ffprobe, args, { env: ENV });
+    let out = '';
+    const timer = setTimeout(() => p.kill('SIGKILL'), 8000);
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('close', () => { clearTimeout(timer); resolve(parseFloat(out) || null); });
+    p.on('error', () => { clearTimeout(timer); resolve(null); });
+  });
+}
+
+// Measures each stream the tab played, so the longest is tried first and short ads are left out.
+async function measureStreams(job) {
+  const media = (job.media || []).filter((m) => publicHttpUrl(m.url) && !AD_URL.test(m.url));
+  if (media.length > 1) {
+    await Promise.all(media.slice(-8).map(async (m) => {
+      m.duration = await probeDuration(job, m.url, m.frameUrl) || await probeDuration(job, m.url, null);
+    }));
+    const longest = Math.max(0, ...media.map((m) => m.duration || 0));
+    job.media = media.filter((m) => !(m.duration && m.duration < SHORT_AD && longest >= SHORT_AD * 2));
+  } else {
+    job.media = media;
+  }
+  log('streams', job.media.map((m) => `${new URL(m.url).host} ${m.duration ? Math.round(m.duration) + 's' : '?'}`).join(', '));
+}
+
 function rank(m) {
   if (/mpegurl|\.m3u8/i.test(m.type + m.url)) return 0;
   if (/dash|\.mpd/i.test(m.type + m.url)) return 1;
@@ -416,7 +450,8 @@ function rank(m) {
 // only answer to their own embed page as Referer, or to no Referer at all.
 function sources(job) {
   const list = [{ label: 'Reading the page', url: job.pageUrl, headers: [], page: true }];
-  const media = [...(job.media || [])].filter((m) => publicHttpUrl(m.url)).sort((a, b) => rank(a) - rank(b) || b.at - a.at);
+  const media = [...(job.media || [])].filter((m) => publicHttpUrl(m.url) && !AD_URL.test(m.url))
+    .sort((a, b) => (b.duration || 0) - (a.duration || 0) || rank(a) - rank(b) || b.at - a.at);
   const pageOrigin = new URL(job.pageUrl).origin;
   media.forEach((m, i) => {
     const label = `Stream ${i + 1} of ${media.length}`;
@@ -499,9 +534,10 @@ function playlistInfo(job) {
   } catch { return null; }
 }
 
-function probe(msg, retried = false) {
+async function probe(msg, retried = false) {
   updateYtdlp();
   const job = { pageUrl: msg.pageUrl, userAgent: msg.userAgent, browser: msg.browser, media: msg.media || [] };
+  await measureStreams(job);
   const errors = [];
   const playlist = playlistInfo(job);
   const singleVideo = !playlist || /[?&]v=|\/watch\b/.test(job.pageUrl);
@@ -638,6 +674,7 @@ async function work(id) {
   job.pid = process.pid;
   job.ytdlp = (spawnSync(BIN.ytdlp, ['--version'], { env: ENV, encoding: 'utf8' }).stdout || '').trim();
   job.attempts = [];
+  await measureStreams(job);
   writeJob(job);
   const dir = validDir(job.outDir) || OUT_DIR;
   fs.mkdirSync(dir, { recursive: true });
