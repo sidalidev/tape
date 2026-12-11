@@ -282,7 +282,9 @@ function grab(msg) {
     title: safeName(msg.title),
     userAgent: msg.userAgent || '',
     browser: msg.browser || 'chrome',
-    media: msg.media || [],
+    // A stream picked by hand in the panel: only that one, without reading the page.
+    stream: typeof msg.stream === 'string' ? msg.stream : null,
+    media: typeof msg.stream === 'string' ? (msg.media || []).filter((m) => m.url === msg.stream) : msg.media || [],
     quality: msg.quality || 'best',
     subtitles: msg.subtitles !== false,
     lang: msg.lang || '',
@@ -304,6 +306,7 @@ async function handle(msg) {
   switch (msg.cmd) {
     case 'grab': return grab(msg);
     case 'probe': return probe(msg);
+    case 'streams-info': return streamsInfo(msg);
     case 'status':
       return { ok: true, snip: snipApp(), jobs: allJobs().slice(0, 20).map(({ media, userAgent, ...j }) => ({ ...j, streams: (media || []).length })) };
     case 'cancel':
@@ -446,6 +449,55 @@ const tooShort = (job, duration) => {
   return longest >= SHORT_AD && (!duration || duration < longest / 2);
 };
 
+function run(bin, args, { timeout = 10000, binary = false } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(bin, args, { env: ENV });
+    const chunks = [];
+    const timer = setTimeout(() => p.kill('SIGKILL'), timeout);
+    p.stdout.on('data', (d) => chunks.push(d));
+    p.on('close', (code) => { clearTimeout(timer); const out = Buffer.concat(chunks); resolve(code === 0 ? (binary ? out : out.toString('utf8')) : null); });
+    p.on('error', () => { clearTimeout(timer); resolve(null); });
+  });
+}
+
+// What each stream of the tab is: length, picture size, weight and a frame from it, so the
+// panel can show them side by side and point at the one Tape would pick.
+async function streamsInfo(msg) {
+  const job = { userAgent: msg.userAgent, media: msg.media || [] };
+  const all = job.media.filter((m) => publicHttpUrl(m.url));
+  const ads = all.filter((m) => AD_URL.test(m.url)).length;
+  const media = all.filter((m) => !AD_URL.test(m.url)).slice(-8);
+  const ua = job.userAgent ? ['-user_agent', job.userAgent] : [];
+  const items = await Promise.all(media.map(async (m) => {
+    let referer = m.frameUrl || null;
+    const hdr = () => (referer ? ['-headers', `Referer: ${referer}\r\n`] : []);
+    const ask = () => run(BIN.ffprobe, ['-v', 'error', ...ua, ...hdr(), '-select_streams', 'v:0',
+      '-show_entries', 'stream=height:format=duration,size,bit_rate', '-of', 'json', m.url]);
+    let out = await ask();
+    if (!out && referer) { referer = null; out = await ask(); }
+    let j = {};
+    try { j = JSON.parse(out || '{}'); } catch {}
+    const duration = Number(j.format?.duration) || null;
+    const size = Number(j.format?.size) || (Number(j.format?.bit_rate) && duration ? Math.round(Number(j.format.bit_rate) * duration / 8) : null);
+    const at = duration ? Math.min(duration * 0.2, 60) : 3;
+    const jpg = out ? await run(path.join(path.dirname(BIN.ffprobe), 'ffmpeg'), ['-v', 'error', ...ua, ...hdr(), '-ss', String(at), '-i', m.url,
+      '-frames:v', '1', '-vf', 'scale=192:-2', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], { timeout: 12000, binary: true }) : null;
+    return {
+      url: m.url, host: new URL(m.url).host, duration, height: j.streams?.[0]?.height || null, size,
+      thumb: jpg && jpg.length ? `data:image/jpeg;base64,${jpg.toString('base64')}` : null,
+      reachable: !!out,
+    };
+  }));
+  const longest = Math.max(0, ...items.map((i) => i.duration || 0));
+  const order = [...items].sort((a, b) => (b.duration || 0) - (a.duration || 0) || (b.reachable - a.reachable));
+  const best = order.find((i) => i.reachable) || order[0];
+  for (const i of items) {
+    i.best = i === best;
+    i.short = !!(i.duration && i.duration < SHORT_AD && longest >= SHORT_AD * 2);
+  }
+  return { ok: true, items: order, ads };
+}
+
 function rank(m) {
   if (/mpegurl|\.m3u8/i.test(m.type + m.url)) return 0;
   if (/dash|\.mpd/i.test(m.type + m.url)) return 1;
@@ -456,7 +508,7 @@ function rank(m) {
 // played. A stream is requested the way the frame that played it did: embedded players often
 // only answer to their own embed page as Referer, or to no Referer at all.
 function sources(job) {
-  const list = [{ label: 'Reading the page', url: job.pageUrl, headers: [], page: true }];
+  const list = job.stream ? [] : [{ label: 'Reading the page', url: job.pageUrl, headers: [], page: true }];
   const media = [...(job.media || [])].filter((m) => publicHttpUrl(m.url) && !AD_URL.test(m.url))
     .sort((a, b) => (b.duration || 0) - (a.duration || 0) || rank(a) - rank(b) || b.at - a.at);
   const pageOrigin = new URL(job.pageUrl).origin;

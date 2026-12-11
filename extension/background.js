@@ -101,9 +101,10 @@ chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(key(t
 
 const streamsOf = async (tabId) => (await chrome.storage.session.get(key(tabId)))[key(tabId)] || [];
 
-async function grabTab(tab, quality, playlist) {
+async function grabTab(tab, quality, playlist, stream) {
   const res = await call({
     cmd: 'grab',
+    stream: stream || null,
     playlist: playlist || null,
     pageUrl: tab.url,
     title: tab.title || '',
@@ -175,7 +176,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   (async () => {
     try {
       if (msg.type === 'grab') {
-        reply(await grabTab(await chrome.tabs.get(msg.tabId), msg.quality, msg.playlist));
+        reply(await grabTab(await chrome.tabs.get(msg.tabId), msg.quality, msg.playlist, msg.stream));
+      } else if (msg.type === 'streams-info') {
+        reply(await call({ cmd: 'streams-info', media: await streamsOf(msg.tabId), ...(await context()) }));
       } else if (msg.type === 'probe') {
         reply(await probeTab(await chrome.tabs.get(msg.tabId), { fresh: msg.fresh }));
       } else if (msg.type === 'streams') {

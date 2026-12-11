@@ -78,3 +78,19 @@ footer { color: var(--muted); font-size: 11px; text-align: center; margin-top: 1
 .saveto b { color: var(--text); font-weight: 600; }
 footer a { color: var(--accent); text-decoration: none; }
 footer { line-height: 1.6; }
+
+.streams { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 12px; }
+.streams[hidden] { display: none; }
+.stream { display: flex; gap: 10px; align-items: center; text-align: left; padding: 6px; border-radius: 14px;
+  background: var(--bg); border: 2px solid transparent; }
+.stream.on { border-color: var(--accent); }
+.stream:active { transform: scale(0.98); }
+.stream img, .stream .noimg { width: 72px; height: 42px; border-radius: 8px; object-fit: cover; flex: none; background: var(--line); }
+.stream .meta { min-width: 0; flex: 1; font-size: 12px; }
+.stream .meta b { display: block; font-weight: 600; }
+.stream .meta span { color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stream .tag { font-size: 11px; font-weight: 600; color: var(--ok); }
+.stream .tag.warn { color: var(--muted); font-weight: 500; }
+.stream.dim { opacity: .55; }
+.streams.folded .stream:not(.on) { display: none; }
+.streams .more { align-self: flex-start; margin-left: 4px; }

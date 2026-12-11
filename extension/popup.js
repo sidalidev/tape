@@ -151,6 +151,45 @@ async function showDir() {
 }
 
 // ---- Current page ----
+// ---- The videos the tab played, side by side, with the one Tape would pick marked ----
+let pickedStream = null;
+let pickedIsBest = true;
+async function showStreams() {
+  const box = $('streamlist');
+  box.hidden = false;
+  box.innerHTML = '<div class="hint">Looking at each video…</div>';
+  const res = await chrome.runtime.sendMessage({ type: 'streams-info', tabId: tab.id }).catch(() => null);
+  if (!res?.ok || !res.items?.length) { box.hidden = true; return; }
+  if (res.items.length < 2 && !res.ads) { box.hidden = true; return; }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  box.innerHTML = res.items.map((i, n) => {
+    const facts = [i.duration ? fmtDuration(i.duration) : null, i.height ? `${Number(i.height)}p` : null, i.size ? fmtBytes(i.size) : null].filter(Boolean).join(' · ');
+    const tag = i.best ? '<span class="tag">Probably this one</span>'
+      : i.short ? '<span class="tag warn">Short clip, likely an ad or preview</span>'
+      : !i.reachable ? '<span class="tag warn">Could not be read</span>' : '';
+    const img = i.thumb ? `<img src="${esc(i.thumb)}" alt="">` : '<div class="noimg"></div>';
+    return `<button class="stream${i.best ? ' on' : ''}${i.short || !i.reachable ? ' dim' : ''}" data-n="${n}">${img}<div class="meta"><b>${esc(facts || 'Unknown length')}</b><span>${esc(i.host)}</span>${tag}</div></button>`;
+  }).join('') + `<button class="link more" id="morestreams">See all ${res.items.length} videos${res.ads ? ` (${Number(res.ads)} ad${res.ads > 1 ? 's' : ''} left out)` : ''}</button>`;
+  // Folded by default: only Tape's pick shows, the others are one click away.
+  box.classList.add('folded');
+  $('morestreams').onclick = (e) => {
+    e.stopPropagation();
+    const folded = box.classList.toggle('folded');
+    $('morestreams').textContent = folded ? `See all ${res.items.length} videos` : 'Show only the chosen one';
+  };
+  const best = res.items.find((i) => i.best);
+  pickedStream = best?.url || null;
+  pickedIsBest = true;
+  box.onclick = (e) => {
+    const b = e.target.closest('.stream');
+    if (!b) return;
+    const item = res.items[Number(b.dataset.n)];
+    pickedStream = item.url;
+    pickedIsBest = !!item.best;
+    box.querySelectorAll('.stream').forEach((x) => x.classList.toggle('on', x === b));
+  };
+}
+
 async function init() {
   showCachedJobs();
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -189,6 +228,8 @@ async function init() {
     $('streams').textContent = streams.length
       ? `${streams.length} video stream${streams.length > 1 ? 's' : ''} seen on this page`
       : 'Tip: start the video first, Tape then sees its stream.';
+
+    if (streams.length > 1) showStreams();
 
     chrome.runtime.sendMessage({ type: 'probe', tabId: tab.id }).then((p) => {
       if (!p?.ok) {
@@ -242,7 +283,8 @@ async function init() {
     $('grab').disabled = true;
     $('msg').className = 'msg';
     $('msg').textContent = 'Starting…';
-    const res = await chrome.runtime.sendMessage({ type: 'grab', tabId: tab.id, quality: chosen, playlist: scope === 'all' ? playlist : null });
+    const res = await chrome.runtime.sendMessage({ type: 'grab', tabId: tab.id, quality: chosen, playlist: scope === 'all' ? playlist : null,
+      stream: pickedStream && !pickedIsBest ? pickedStream : null });
     if (res?.ok) {
       $('msg').textContent = res.already ? 'Already downloading this page.' : 'Started.';
       setTimeout(() => { $('msg').textContent = ''; }, 2500);
