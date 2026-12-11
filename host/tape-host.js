@@ -44,7 +44,8 @@ const JOBS = path.join(STATE_DIR, 'jobs');
 const LOG = MAC ? path.join(HOME, 'Library', 'Logs', 'Tape.log') : path.join(STATE_DIR, 'tape.log');
 const ACTIVE = new Set(['starting', 'downloading', 'merging']);
 
-fs.mkdirSync(JOBS, { recursive: true });
+fs.mkdirSync(JOBS, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(STATE_DIR, 0o700); fs.chmodSync(JOBS, 0o700); } catch {}
 
 function log(...a) {
   try { fs.appendFileSync(LOG, `[${new Date().toISOString()}] ${a.join(' ')}\n`); } catch {}
@@ -65,7 +66,11 @@ function openPath(p, reveal) {
 }
 
 // ---- Job files ----
-const jobPath = (id) => path.join(JOBS, `${id}.json`);
+const ID_RE = /^[0-9a-f]{12}$/;
+const jobPath = (id) => {
+  if (!ID_RE.test(String(id))) throw new Error('Bad download id');
+  return path.join(JOBS, `${id}.json`);
+};
 function readJob(id) {
   try { return JSON.parse(fs.readFileSync(jobPath(id), 'utf8')); } catch { return null; }
 }
@@ -78,6 +83,12 @@ function writeJob(job) {
 function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
+// A stored pid may have been reused by another program: only signal our own worker.
+function isOurWorker(pid, id) {
+  const r = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  return (r.stdout || '').includes('tape-host.js --work ' + id);
+}
+
 function allJobs() {
   const jobs = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json'))
     .map((f) => readJob(f.slice(0, -5))).filter(Boolean);
@@ -187,8 +198,14 @@ async function selfUpdate() {
     fs.writeFileSync(tarFile, archive);
     const list = spawnSync('tar', ['-tzf', tarFile], { encoding: 'utf8', env: ENV }).stdout.split('\n').filter(Boolean);
     if (list.some((f) => f.startsWith('/') || f.split('/').includes('..'))) throw new Error('Unsafe paths in the update');
+    const long = spawnSync('tar', ['-tvzf', tarFile], { encoding: 'utf8', env: ENV }).stdout.split('\n').filter(Boolean);
+    if (long.some((l) => /^[lh]/.test(l))) throw new Error('Links are not allowed in the update');
     const x = spawnSync('tar', ['-xzf', tarFile, '-C', tmp, '--strip-components', '1'], { env: ENV });
     if (x.status !== 0) throw new Error('Could not unpack the update');
+    // The signed archive carries its own version: it must be the release's and newer than ours,
+    // so an old signed archive cannot be replayed under a new tag.
+    const inside = JSON.parse(fs.readFileSync(path.join(tmp, 'extension', 'manifest.json'), 'utf8')).version;
+    if (inside !== latest.version || cmpVersion(inside, currentVersion()) <= 0) throw new Error('Update version does not match');
     for (const part of ['extension', 'host', 'install.sh', 'uninstall.sh', 'README.md', 'LICENSE', 'PRIVACY.md', 'CHANGELOG.md']) {
       const from = path.join(tmp, part);
       if (fs.existsSync(from)) fs.cpSync(from, path.join(APP_DIR, part), { recursive: true, force: true });
@@ -274,6 +291,7 @@ function grab(msg) {
 }
 
 async function handle(msg) {
+  if (msg.id !== undefined && !ID_RE.test(String(msg.id))) return { ok: false, error: 'Bad download id' };
   const job = msg.id ? readJob(msg.id) : null;
   switch (msg.cmd) {
     case 'grab': return grab(msg);
@@ -281,7 +299,7 @@ async function handle(msg) {
     case 'status':
       return { ok: true, jobs: allJobs().slice(0, 20).map(({ media, userAgent, ...j }) => ({ ...j, streams: (media || []).length })) };
     case 'cancel':
-      if (job?.pid) { try { process.kill(-job.pid, 'SIGTERM'); } catch { try { process.kill(job.pid, 'SIGTERM'); } catch {} } }
+      if (job?.pid && isOurWorker(job.pid, job.id)) { try { process.kill(-job.pid, 'SIGTERM'); } catch { try { process.kill(job.pid, 'SIGTERM'); } catch {} } }
       if (job) { job.status = 'cancelled'; job.step = 'Cancelled'; writeJob(job); }
       return { ok: true };
     case 'reveal':
@@ -361,6 +379,17 @@ function baseArgs(job) {
   return ['--cookies-from-browser', browser, ...(job.userAgent ? ['--user-agent', job.userAgent] : []), '--no-playlist'];
 }
 
+// Streams on the local network or this computer are never fetched: a page could otherwise make
+// Tape send requests, with cookies, to a router or a local service.
+function publicHttpUrl(u) {
+  let h;
+  try { const x = new URL(u); if (!/^https?:$/.test(x.protocol)) return false; h = x.hostname.replace(/^\[|\]$/g, ''); } catch { return false; }
+  if (/^(localhost|.*\.local|.*\.localhost|.*\.internal|.*\.lan|.*\.home)$/i.test(h)) return false;
+  if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h)) return false;
+  if (/^(::1?$|f[cd][0-9a-f]{2}:|fe80:)/i.test(h)) return false;
+  return true;
+}
+
 function rank(m) {
   if (/mpegurl|\.m3u8/i.test(m.type + m.url)) return 0;
   if (/dash|\.mpd/i.test(m.type + m.url)) return 1;
@@ -372,7 +401,7 @@ function rank(m) {
 // only answer to their own embed page as Referer, or to no Referer at all.
 function sources(job) {
   const list = [{ label: 'Reading the page', url: job.pageUrl, headers: [], page: true }];
-  const media = [...(job.media || [])].sort((a, b) => rank(a) - rank(b) || b.at - a.at);
+  const media = [...(job.media || [])].filter((m) => publicHttpUrl(m.url)).sort((a, b) => rank(a) - rank(b) || b.at - a.at);
   const pageOrigin = new URL(job.pageUrl).origin;
   media.forEach((m, i) => {
     const label = `Stream ${i + 1} of ${media.length}`;
@@ -555,10 +584,9 @@ function runYtdlp(job, args, stepLabel) {
         const m = line.match(/item (\d+) of (\d+)/);
         job.item = Number(m[1]); job.items = Number(m[2]);
       } else if (line.startsWith('TAPETITLE ')) {
-        const t = line.slice(10).trim();
-        if (t && t !== 'NA') job.title = safeName(t);
+        try { const t = JSON.parse(line.slice(10)); if (typeof t === 'string' && t) job.title = safeName(t); } catch {}
       } else if (line.startsWith('TAPEFILE ')) {
-        job.file = line.slice(9).trim();
+        try { const f = JSON.parse(line.slice(9)); if (typeof f === 'string') job.file = f; } catch {}
       } else if (/\[Merger\]|\[EmbedSubtitle\]|\[FixupM3u8\]|\[ExtractAudio\]|\[EmbedThumbnail\]|\[Metadata\]/.test(line)) {
         job.status = 'merging';
         job.step = /Subtitle/.test(line) ? 'Adding subtitles' : /ExtractAudio/.test(line) ? 'Extracting the audio'
@@ -604,8 +632,8 @@ async function work(id) {
     ...baseArgs(job),
     '--newline', '--progress', '--no-warnings',
     '--progress-template', 'download:TAPEPROG %(progress)j',
-    '--print', 'before_dl:TAPETITLE %(title)s',
-    '--print', 'after_move:TAPEFILE %(filepath)s',
+    '--print', 'before_dl:TAPETITLE %(title)j',
+    '--print', 'after_move:TAPEFILE %(filepath)j',
     ...qualityArgs(job),
     // Cover picture, title, author, date and description inside the file.
     '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg',
@@ -635,7 +663,7 @@ async function work(id) {
       if (subs) job.subs = `${langName(subs.key)}${subs.auto ? ' (automatic)' : ''}`;
       args = [
         ...(subs ? [subs.auto ? '--write-auto-subs' : '--write-subs', '--sub-langs', subs.key, '--convert-subs', 'srt', '--embed-subs'] : []),
-        '-o', path.join(dir, '%(title).120B.%(ext)s'),
+        '-o', path.join(dir.replace(/%/g, '%%'), '%(title).120B.%(ext)s'),
         '--load-info-json', infoFile,
         // Big sites (YouTube...) already serve fast and dislike many connections: aria2 only for plain files.
         ...(info.extractor_key === 'Generic' ? speedArgs() : []),
@@ -643,13 +671,13 @@ async function work(id) {
       r = await runYtdlp(job, [...common, ...args], 'Downloading');
       fs.rmSync(infoFile, { force: true });
     } else {
-      args = [...speedArgs(), ...src.headers, '-o', path.join(dir, `${job.title}.%(ext)s`), src.url];
+      args = [...speedArgs(), ...src.headers, '-o', path.join(dir.replace(/%/g, '%%'), `${job.title.replace(/%/g, '%%')}.%(ext)s`), src.url];
       r = await runYtdlp(job, [...common, ...args], src.label);
     }
     if (readJob(id)?.status === 'cancelled') return;
     if (r.code === 0 && job.file && !playable(job.file)) {
       r = { code: 1, err: 'The downloaded file is damaged' };
-      fs.rmSync(job.file, { force: true });
+      if (path.resolve(job.file).startsWith(path.resolve(dir) + path.sep)) fs.rmSync(job.file, { force: true });
       job.file = null;
     }
     if (r.code === 0) {
@@ -679,6 +707,7 @@ async function work(id) {
 // does not stop the rest.
 async function workPlaylist(job, common, dir) {
   const folder = path.join(dir, safeName(job.playlist.title || job.title));
+  const folderTpl = folder.replace(/%/g, '%%');
   const lang = (job.lang || '').split('-')[0];
   const subs = job.subtitles && job.quality !== 'audio'
     ? ['--write-subs', '--write-auto-subs', '--sub-langs', [lang && `${lang}`, '.*-orig'].filter(Boolean).join(','), '--convert-subs', 'srt', '--embed-subs']
@@ -687,8 +716,8 @@ async function workPlaylist(job, common, dir) {
   job.items = job.playlist.count;
   job.file = folder;
   const args = [...common.filter((a) => a !== '--no-playlist'), '--yes-playlist', '--ignore-errors', '--download-archive',
-    path.join(folder, '.tape-archive'), ...subs, '-o', path.join(folder, '%(playlist_index)03d - %(title).100B.%(ext)s'), job.pageUrl];
-  const titleArgIdx = args.indexOf('before_dl:TAPETITLE %(title)s');
+    path.join(folder, '.tape-archive'), ...subs, '-o', path.join(folderTpl, '%(playlist_index)03d - %(title).100B.%(ext)s'), job.pageUrl];
+  const titleArgIdx = args.indexOf('before_dl:TAPETITLE %(title)j');
   if (titleArgIdx > 0) args.splice(titleArgIdx - 1, 2); // keep the playlist's name as the title
   const r = await runYtdlp(job, args, 'Downloading');
   if (readJob(job.id)?.status === 'cancelled') return;

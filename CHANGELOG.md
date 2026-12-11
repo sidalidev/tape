@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1
+
+**Improved**
+- Updates: the version inside the signed archive must match the release and be newer, and archives with links are refused.
+- Streams on your local network or computer are never fetched.
+- Page titles can no longer change where a file is saved, and only files inside your download folder can ever be removed.
+- Download ids are checked, Cancel only stops Tape's own worker, and Tape's state folder is private to your user.
+- The installer writes its config and launcher safely whatever the install path.
+
+**Known issues**
+- Chromium browsers only, macOS and Linux only.
+
 ## 0.5.0
 
 **New**

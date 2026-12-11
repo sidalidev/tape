@@ -63,21 +63,16 @@ case "$YTDLP_REAL" in
   *) MANAGER=self ;;
 esac
 
-cat > "$DIR/host/config.json" <<JSON
-{
-  "ytdlp": "$YTDLP",
-  "ffprobe": "$(command -v ffprobe)",
-  "aria2c": "$(command -v aria2c || true)",
-  "brew": "$BREW",
-  "ytdlpManager": "$MANAGER",
-  "path": "$(dirname "$YTDLP"):$(dirname "$(command -v ffmpeg)")"
-}
-JSON
+case "$DIR$NODE" in *"'"*) fail "the install path cannot contain a single quote" ;; esac
 
-cat > "$DIR/host/tape-host" <<SH
-#!/bin/sh
-exec "$NODE" "$DIR/host/tape-host.js" "\$@"
-SH
+# Written by node so that any path is encoded safely.
+"$NODE" -e '
+const [file, ytdlp, ffprobe, aria2c, brew, manager, p] = process.argv.slice(1);
+require("fs").writeFileSync(file, JSON.stringify({ ytdlp, ffprobe, aria2c, brew, ytdlpManager: manager, path: p }, null, 2) + "\n");
+' "$DIR/host/config.json" "$YTDLP" "$(command -v ffprobe)" "$(command -v aria2c || true)" "$BREW" "$MANAGER" \
+  "$(dirname "$YTDLP"):$(dirname "$(command -v ffmpeg)")"
+
+printf "#!/bin/sh\nexec '%s' '%s' \"\$@\"\n" "$NODE" "$DIR/host/tape-host.js" > "$DIR/host/tape-host"
 chmod +x "$DIR/host/tape-host"
 
 if [ "$OS" = "Darwin" ]; then

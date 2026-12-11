@@ -88,10 +88,10 @@ function renderJobs(jobs) {
   box.innerHTML = jobs.map((j) => {
     const [left, right] = stateLine(j);
     const active = ACTIVE.has(j.status);
-    return `<div class="job ${j.status}" data-id="${j.id}">
+    return `<div class="job ${esc(j.status)}" data-id="${esc(j.id)}">
       <div class="t" title="${esc(j.title)}">${esc(j.title)}</div>
       <div class="s"><span class="state">${esc(left)}</span><span>${esc(right)}</span></div>
-      ${active ? `<div class="bar ${j.percent ? '' : 'indet'}"><i style="width:${j.percent || 0}%"></i></div>` : ''}
+      ${active ? `<div class="bar ${j.percent ? '' : 'indet'}"><i style="width:${Number(j.percent) || 0}%"></i></div>` : ''}
       ${j.subs && j.status !== 'failed' ? `<div class="cc">Subtitles: ${esc(j.subs)}</div>` : ''}
       ${j.status === 'failed' && j.error ? `<div class="err">${esc(j.error)}</div>` : ''}
       <div class="actions">
@@ -192,11 +192,11 @@ async function init() {
       if (p.playlist) {
         playlist = p.playlist;
         $('scope').hidden = false;
-        $('scopeall').textContent = `All ${p.playlist.count} videos`;
+        $('scopeall').textContent = `All ${Number(p.playlist.count)} videos`;
         if (!p.options.length) {
           // A playlist or channel page with no single video: the whole list is the only choice.
           scope = 'all';
-          $('scope').innerHTML = `<button data-s="all" class="on">All ${p.playlist.count} videos</button>`;
+          $('scope').innerHTML = `<button data-s="all" class="on">All ${Number(p.playlist.count)} videos</button>`;
           $('page').textContent = p.playlist.title;
           $('quality').innerHTML = ['1080', '720', '480'].map((h) => `<button data-q="${h}">${h}p</button>`).join('')
             + '<button data-q="audio">Audio</button>';
@@ -208,11 +208,11 @@ async function init() {
       const opts = p.options.filter((o) => o.height);
       if (opts.length <= 1) {
         const o = opts[0] || p.options[0];
-        $('quality').innerHTML = `<button data-q="best">${o?.height ? `${o.height}p` : 'Original'}${o?.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`;
+        $('quality').innerHTML = `<button data-q="best">${o?.height ? `${Number(o.height)}p` : 'Original'}${o?.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`;
         $('probeinfo').textContent = 'Only one quality is offered.';
       } else {
         $('quality').innerHTML = opts.map((o, i) =>
-          `<button data-q="${o.height}">${o.height}p${o.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`).join('');
+          `<button data-q="${Number(o.height)}">${Number(o.height)}p${o.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`).join('');
         $('probeinfo').textContent = `${opts.length} qualities offered.`;
       }
       if (p.duration) $('probeinfo').textContent += ` ${fmtDuration(p.duration)}.`;
