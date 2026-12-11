@@ -186,7 +186,9 @@ function currentVersion() {
 async function selfUpdate() {
   if (allJobs().some((j) => ACTIVE.has(j.status))) return { ok: false, error: 'Downloads in progress' };
   const latest = await latestRelease();
-  if (cmpVersion(latest.version, currentVersion()) <= 0) return { ok: false, error: 'Already up to date' };
+  // The files on disk may already be the latest while the browser still runs an older copy of the
+  // extension (updated by hand, or by git). Nothing to download then: the extension just reloads.
+  if (cmpVersion(latest.version, currentVersion()) <= 0) return { ok: true, version: currentVersion(), reloadOnly: true };
   const archive = await download(latest.archive);
   const signature = Buffer.from((await download(latest.signature)).toString('utf8').trim(), 'base64');
   const key = crypto.createPublicKey({ key: Buffer.from(UPDATE_KEY, 'base64'), format: 'der', type: 'spki' });
