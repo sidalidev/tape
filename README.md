@@ -34,9 +34,33 @@ No built-in browser, no second login, no captcha: Tape sees exactly what you see
 
 ## Install
 
-You need a Chromium browser (Brave, Chrome, Edge, Vivaldi, Opera, Arc) on macOS or Linux,
-plus `node` 18+, `yt-dlp` and `ffmpeg` (`aria2` optional, for speed). On a Mac with Homebrew the installer offers to
-install what is missing.
+Paste this in Terminal (macOS or Linux):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sidalidev/tape/main/get.sh | sh
+```
+
+It installs what Tape needs (`node`, `yt-dlp`, `ffmpeg`, and `aria2` for speed; on a Mac it
+offers to do it with Homebrew), downloads the latest release, **checks its signature**, and
+registers the helper with your Chromium browsers (Brave, Chrome, Edge, Vivaldi, Opera, Arc).
+
+Then one step in your browser, which the installer walks you through and opens for you:
+
+1. On the extensions page, turn on **Developer mode**.
+2. Click **Load unpacked** and pick the folder the installer copied to your clipboard
+   (`Cmd+Shift+G`, paste, Enter).
+
+That's it. Tape then **updates itself** from signed releases, and keeps yt-dlp current.
+
+The first download asks your system for access to the browser's cookie store ("Safe Storage"
+on macOS). Allow it: this is how Tape uses your session. Videos go to `~/Downloads/Tape`,
+or the folder you choose in the panel.
+
+Tape is not on the Chrome Web Store, whose policy forbids extensions that download from
+YouTube. Installing from this repository also keeps the extension and its helper in step.
+
+<details>
+<summary>Install from a clone instead</summary>
 
 ```sh
 git clone https://github.com/sidalidev/tape.git ~/Tape
@@ -44,19 +68,8 @@ cd ~/Tape
 ./install.sh
 ```
 
-Then in your browser:
-
-1. Open the extensions page (`brave://extensions`, `chrome://extensions`, ...).
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and pick the `extension` folder.
-
-The first download asks your system for access to the browser's cookie store ("Safe Storage"
-on macOS). Allow it: this is how Tape uses your session.
-
-Videos go to `~/Downloads/Tape`, or the folder you choose in the panel.
-
-Tape is not on the Chrome Web Store, whose policy forbids extensions that download from
-YouTube. Installing from this repository also keeps the extension and its helper in step.
+Then load `~/Tape/extension` as above.
+</details>
 
 ## Privacy
 
@@ -73,7 +86,7 @@ Only download what you have the right to keep. See also [NON_GOALS.md](NON_GOALS
 ## Uninstall
 
 ```sh
-./uninstall.sh
+sh ~/Library/Application\ Support/Tape/app/uninstall.sh   # Linux: ~/.local/share/tape/app/uninstall.sh
 ```
 
 Then remove the extension from your browser. Your videos stay in `~/Downloads/Tape`.
