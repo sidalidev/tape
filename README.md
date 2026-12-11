@@ -55,8 +55,8 @@ on macOS). Allow it: this is how Tape uses your session.
 
 Videos go to `~/Downloads/Tape`, or the folder you choose in the panel.
 
-Tape is not on the extension stores: they do not accept extensions that talk to a local
-program like this one.
+Tape is not on the Chrome Web Store, whose policy forbids extensions that download from
+YouTube. Installing from this repository also keeps the extension and its helper in step.
 
 ## Privacy
 
