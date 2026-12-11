@@ -105,6 +105,11 @@ function renderJobs(jobs) {
   }).join('');
 }
 
+async function showCachedJobs() {
+  const { lastStatus } = await chrome.storage.session.get('lastStatus');
+  if (lastStatus) renderJobs(lastStatus);
+}
+
 async function refresh() {
   const res = await host({ cmd: 'status' });
   if (!res?.ok) {
@@ -144,6 +149,7 @@ async function showDir() {
 
 // ---- Current page ----
 async function init() {
+  showCachedJobs();
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const ok = tab?.url?.startsWith('http');
   $('page').textContent = ok ? tab.title || tab.url : 'Open a page with a video';
@@ -176,7 +182,7 @@ async function init() {
   };
 
   if (ok) {
-    const streams = await chrome.runtime.sendMessage({ type: 'streams', tabId: tab.id });
+    const streams = (await chrome.storage.session.get(`media:${tab.id}`))[`media:${tab.id}`] || [];
     $('streams').textContent = streams.length
       ? `${streams.length} video stream${streams.length > 1 ? 's' : ''} seen on this page`
       : 'Tip: start the video first, Tape then sees its stream.';
@@ -254,7 +260,7 @@ async function init() {
   $('folder').onclick = () => chrome.runtime.sendMessage({ type: 'open-folder' });
   $('choosedir').onclick = () => chrome.runtime.sendMessage({ type: 'choose-folder' }).then(showDir);
 
-  await refresh();
+  refresh();
   setInterval(refresh, 1000);
 }
 

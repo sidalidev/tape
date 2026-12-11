@@ -671,7 +671,9 @@ async function work(id) {
       r = await runYtdlp(job, [...common, ...args], 'Downloading');
       fs.rmSync(infoFile, { force: true });
     } else {
-      args = [...speedArgs(), ...src.headers, '-o', path.join(dir.replace(/%/g, '%%'), `${job.title.replace(/%/g, '%%')}.%(ext)s`), src.url];
+      // A bare stream only knows the server's file id as its title: write the page's title instead.
+      const titleTag = ['--replace-in-metadata', 'title', '^.*$', job.title.replace(/\\/g, '\\\\')];
+      args = [...speedArgs(), ...titleTag, ...src.headers, '-o', path.join(dir.replace(/%/g, '%%'), `${job.title.replace(/%/g, '%%')}.%(ext)s`), src.url];
       r = await runYtdlp(job, [...common, ...args], src.label);
     }
     if (readJob(id)?.status === 'cancelled') return;

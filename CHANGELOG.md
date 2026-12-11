@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+**Improved**
+- The panel opens instantly: your downloads show from memory, and the qualities are read as soon as a video starts playing, before you open the panel.
+- Videos saved from a bare stream carry the page's title inside the file, so players show it instead of the server's file id.
+
 ## 0.5.1
 
 **Improved**

@@ -42,7 +42,48 @@ async function remember(d, type) {
   if (list.some((m) => m.url === url)) return;
   list.push({ url, type, at: Date.now(), initiator: d.initiator || null, frameUrl });
   await chrome.storage.session.set({ [k]: list.slice(-30) });
+  if (list.length === 1) prefetch(tabId);
 }
+
+// ---- Qualities read ahead of time, so the panel opens with them already there ----
+const probeKey = (url) => `probe:${url}`;
+const PROBE_TTL = 10 * 60 * 1000;
+const pending = new Map();
+
+async function probeTab(tab, { fresh = false } = {}) {
+  const k = probeKey(tab.url);
+  if (!fresh) {
+    const hit = (await chrome.storage.session.get(k))[k];
+    if (hit && Date.now() - hit.at < PROBE_TTL) return hit.res;
+  }
+  if (pending.has(k)) return pending.get(k);
+  const run = (async () => {
+    const res = await call({ cmd: 'probe', pageUrl: tab.url, media: await streamsOf(tab.id), ...(await context()) });
+    if (res?.ok) await chrome.storage.session.set({ [k]: { at: Date.now(), res } });
+    return res;
+  })().finally(() => pending.delete(k));
+  pending.set(k, run);
+  return run;
+}
+
+const prefetchTimers = new Map();
+function prefetch(tabId) {
+  // Wait a moment so the page's other streams are seen too.
+  clearTimeout(prefetchTimers.get(tabId));
+  prefetchTimers.set(tabId, setTimeout(async () => {
+    prefetchTimers.delete(tabId);
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab?.url?.startsWith('http')) await probeTab(tab);
+    } catch {}
+  }, 1500));
+}
+
+// Big video sites stream in pieces Tape does not record: read ahead when such a page loads.
+const VIDEO_PAGE = /^https:\/\/(www\.|m\.)?(youtube\.com\/(watch|shorts\/|live\/)|youtu\.be\/|vimeo\.com\/\d|dailymotion\.com\/video\/|twitch\.tv\/videos\/)/;
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === 'complete' && VIDEO_PAGE.test(tab.url || '')) prefetch(tabId);
+});
 
 chrome.webRequest.onHeadersReceived.addListener(
   (d) => {
@@ -136,8 +177,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       if (msg.type === 'grab') {
         reply(await grabTab(await chrome.tabs.get(msg.tabId), msg.quality, msg.playlist));
       } else if (msg.type === 'probe') {
-        const tab = await chrome.tabs.get(msg.tabId);
-        reply(await call({ cmd: 'probe', pageUrl: tab.url, media: await streamsOf(tab.id), ...(await context()) }));
+        reply(await probeTab(await chrome.tabs.get(msg.tabId), { fresh: msg.fresh }));
       } else if (msg.type === 'streams') {
         reply(await streamsOf(msg.tabId));
       } else if (msg.type === 'choose-folder') {
@@ -153,6 +193,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         reply(await applyUpdate());
       } else {
         const res = await call(msg.payload);
+        if (msg.payload.cmd === 'status' && res?.ok) chrome.storage.session.set({ lastStatus: res.jobs });
         if (msg.payload.cmd === 'retry') watch();
         reply(res);
       }

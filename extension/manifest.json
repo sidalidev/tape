@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tape",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Download the video you are watching, in one click, with your own browser session.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwUFf0foTnBWKKR8WyuvyCZin2vGjm5VPYNNxKeFq86QJZOPsl/3/MAERMimfn6hKDoOZhAA65tZ0A+W3mMLuGMiBFAyKE2wwjqn7ALPtk+nkpvX1onemg3/u5xQR8WsUewLHCvr1g9RKf3DMxhzW2rDakApAzxK1nUOQSsWZ1ANxhFtvkF6oNrXf23AzB2Y37ObFLv4+s9gpoRRyA3xP3JMdsSeFTczimej+fv4CR61BE0cFrOTRABVLivC7X1htBLt6hY/57uOVR+3wmZNmPgQv0p99WewuJBY/b9KG3+sF/TMFO10gpz9aYcv2hwNjMMrUz5atzUy0rzX95Fq46wIDAQAB",
   "icons": {
