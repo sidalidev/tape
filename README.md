@@ -25,6 +25,7 @@ No built-in browser, no second login, no captcha: Tape sees exactly what you see
   is new.
 - **Cover and details inside the file**: thumbnail, title, author, date.
 - **Your folder**: `~/Downloads/Tape` by default, any folder you pick from the panel.
+- **Trim or crop** a finished download in one click with [Snip](https://github.com/sidalidev/snip), its companion Mac app.
 - **Audio only** when you just want the sound, as an `.m4a`.
 - **Plays everywhere.** At equal resolution, H.264 video and AAC audio in an MP4.
 - **Clear status.** Progress, speed, time left, and when something fails, the exact reason

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3
+
+**New**
+- Edit: on a finished download, opens the video in [Snip](https://github.com/sidalidev/snip) to trim or crop it, when Snip is installed (macOS).
+
 ## 0.5.2
 
 **Improved**
