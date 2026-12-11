@@ -489,7 +489,17 @@ async function streamsInfo(msg) {
     };
   }));
   const longest = Math.max(0, ...items.map((i) => i.duration || 0));
-  const order = [...items].sort((a, b) => (b.duration || 0) - (a.duration || 0) || (b.reachable - a.reachable));
+  // One video often shows up twice: the player's address, then the file server it redirects to.
+  // Same length to the second and same picture size: shown once.
+  const seen = new Set();
+  const order = [...items].sort((a, b) => (b.duration || 0) - (a.duration || 0) || (b.reachable - a.reachable))
+    .filter((i) => {
+      if (!i.duration) return true;
+      const k = `${Math.round(i.duration)}|${i.height || 0}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   const best = order.find((i) => i.reachable) || order[0];
   for (const i of items) {
     i.best = i === best;
