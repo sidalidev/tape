@@ -369,6 +369,7 @@ function formatFor(q) {
 }
 
 function qualityArgs(job) {
+  if (job.quality === 'subs') return [];
   if (job.quality === 'audio') return ['-f', 'ba/b', '-x', '--audio-format', 'm4a', '--audio-quality', '0'];
   return ['-f', formatFor(job.quality), ...SORT, '--merge-output-format', 'mp4'];
 }
@@ -773,6 +774,7 @@ async function work(id) {
   ];
 
   if (job.playlist) return workPlaylist(job, common, dir);
+  if (job.quality === 'subs') return workSubs(job, dir);
 
   let r;
   for (const src of sources(job)) {
@@ -804,6 +806,13 @@ async function work(id) {
         ...(info.extractor_key === 'Generic' ? speedArgs() : []),
       ];
       r = await runYtdlp(job, [...common, ...args], 'Downloading');
+      // Subtitles refused (YouTube often answers 429): the video still matters, fetch it without.
+      if (subs && r.code !== 0 && /video subtitles/i.test(r.err || '') && readJob(id)?.status !== 'cancelled') {
+        log('subtitles refused', r.err);
+        job.subs = 'not added, the site refused them';
+        const skip = new Set(['--write-auto-subs', '--write-subs', '--embed-subs', '--sub-langs', '--convert-subs', subs.key, 'srt']);
+        r = await runYtdlp(job, [...common, ...args.filter((a) => !skip.has(a))], 'Downloading');
+      }
       fs.rmSync(infoFile, { force: true });
     } else {
       // A bare stream only knows the server's file id as its title: write the page's title instead.
@@ -845,20 +854,67 @@ async function work(id) {
   notify('Tape: download failed', job.error);
 }
 
+// Subtitles alone: an .srt file in the video's language, and no video. The page is tried first,
+// then the streams, which sometimes carry their own subtitle tracks.
+async function workSubs(job, dir) {
+  const tmp = path.join(STATE_DIR, 'tmp', job.id);
+  const infoFile = path.join(STATE_DIR, `${job.id}.info.json`);
+  let error = 'This site offers no subtitles for this video';
+  for (const src of sources(job)) {
+    job.status = 'downloading'; job.step = 'Looking for subtitles'; writeJob(job);
+    const { info, raw, err } = extract(job, src, 60000);
+    if (!info) { job.attempts.push(`${src.label}: ${err}`); log('attempt failed', src.label, err); continue; }
+    const subs = pickSubtitles(info, job.lang);
+    if (!subs) { job.attempts.push(`${src.label}: no subtitles here`); continue; }
+    if (info.title && src.page) job.title = safeName(info.title);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.writeFileSync(infoFile, raw);
+    const r = await runYtdlp(job, [...baseArgs(job), ...src.headers, '--newline', '--no-warnings', '--skip-download',
+      subs.auto ? '--write-auto-subs' : '--write-subs', '--sub-langs', subs.key, '--convert-subs', 'srt',
+      '-o', path.join(tmp.replace(/%/g, '%%'), 'subs.%(ext)s'), '--load-info-json', infoFile], 'Downloading subtitles');
+    fs.rmSync(infoFile, { force: true });
+    if (readJob(job.id)?.status === 'cancelled') return;
+    const got = fs.readdirSync(tmp).find((f) => f.endsWith('.srt')) || fs.readdirSync(tmp).find((f) => /\.(vtt|ass)$/.test(f));
+    if (!got) { error = /429/.test(r.err || '') ? 'The site is refusing subtitle downloads right now (too many requests). Try again later.' : r.err || 'The subtitles could not be downloaded'; job.attempts.push(`${src.label}: ${error}`); continue; }
+    const name = `${safeName(job.title)}.${subs.key.replace(/-orig$/, '')}${path.extname(got)}`;
+    const file = path.join(dir, name);
+    fs.copyFileSync(path.join(tmp, got), file);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    Object.assign(job, { status: 'done', step: 'Done', percent: 100, speed: 0, eta: 0, file,
+      subs: `${langName(subs.key)}${subs.auto ? ' (automatic)' : ''}` });
+    writeJob(job);
+    log('done', job.title);
+    notify('Tape', `Subtitles saved: ${job.title}`);
+    return;
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  Object.assign(job, { status: 'failed', step: 'Failed', error });
+  writeJob(job);
+  notify('Tape: no subtitles', job.error);
+}
+
 // A whole playlist or channel: one folder, numbered files, and one private or removed video
 // does not stop the rest.
 async function workPlaylist(job, common, dir) {
   const folder = path.join(dir, safeName(job.playlist.title || job.title));
   const folderTpl = folder.replace(/%/g, '%%');
   const lang = (job.lang || '').split('-')[0];
-  const subs = job.subtitles && job.quality !== 'audio'
-    ? ['--write-subs', '--write-auto-subs', '--sub-langs', [lang && `${lang}`, '.*-orig'].filter(Boolean).join(','), '--convert-subs', 'srt', '--embed-subs']
+  const only = job.quality === 'subs';
+  const subs = only || (job.subtitles && job.quality !== 'audio')
+    ? ['--write-subs', '--write-auto-subs', '--sub-langs', [lang && `${lang}`, '.*-orig'].filter(Boolean).join(','), '--convert-subs', 'srt', ...(only ? [] : ['--embed-subs'])]
     : [];
   job.title = job.playlist.title || job.title;
   job.items = job.playlist.count;
   job.file = folder;
   const args = [...common.filter((a) => a !== '--no-playlist'), '--yes-playlist', '--ignore-errors', '--download-archive',
     path.join(folder, '.tape-archive'), ...subs, '-o', path.join(folderTpl, '%(playlist_index)03d - %(title).100B.%(ext)s'), job.pageUrl];
+  if (only) {
+    // No video, so nothing to put inside one.
+    for (const flag of ['--embed-metadata', '--embed-thumbnail']) args.splice(args.indexOf(flag), 1);
+    args.splice(args.indexOf('--convert-thumbnails'), 2);
+    args.unshift('--skip-download');
+  }
   const titleArgIdx = args.indexOf('before_dl:TAPETITLE %(title)j');
   if (titleArgIdx > 0) args.splice(titleArgIdx - 1, 2); // keep the playlist's name as the title
   const r = await runYtdlp(job, args, 'Downloading');
@@ -875,7 +931,7 @@ async function workPlaylist(job, common, dir) {
   Object.assign(job, { status: 'done', step: 'Done', percent: 100, speed: 0, eta: 0,
     summary: failed ? `${got} of ${job.items} videos (${failed} unavailable)` : `${job.items} video${job.items > 1 ? 's' : ''}` });
   // Subtitles are inside each video: drop the loose copies yt-dlp leaves for some languages.
-  try { for (const f of fs.readdirSync(folder)) if (f.endsWith('.srt')) fs.rmSync(path.join(folder, f)); } catch {}
+  if (!only) try { for (const f of fs.readdirSync(folder)) if (f.endsWith('.srt')) fs.rmSync(path.join(folder, f)); } catch {}
   writeJob(job);
   notify('Tape', `${job.title}: ${job.summary}`);
 }

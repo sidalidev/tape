@@ -97,7 +97,7 @@ function renderJobs(jobs) {
       ${j.status === 'failed' && j.error ? `<div class="err">${esc(j.error)}</div>` : ''}
       <div class="actions">
         ${active ? '<button data-a="cancel">Cancel</button>' : ''}
-        ${j.status === 'done' && snipInstalled && !j.items ? '<button data-a="edit" title="Trim or crop in Snip">Edit</button>' : ''}
+        ${j.status === 'done' && snipInstalled && !j.items && j.quality !== 'subs' ? '<button data-a="edit" title="Trim or crop in Snip">Edit</button>' : ''}
         ${j.status === 'done' ? '<button data-a="reveal">Show in folder</button>' : ''}
         ${['failed', 'cancelled'].includes(j.status) ? '<button data-a="retry">Retry</button>' : ''}
         ${j.status === 'failed' ? '<button data-a="copy">Copy error</button>' : ''}
@@ -215,7 +215,7 @@ async function init() {
   let chosen = '1080';
   const setQ = (q) => {
     chosen = q;
-    $('subs').closest('.toggle').style.opacity = q === 'audio' ? 0.4 : 1;
+    $('subs').closest('.toggle').style.opacity = q === 'audio' || q === 'subs' ? 0.4 : 1;
     document.querySelectorAll('#quality button').forEach((b) => b.classList.toggle('on', b.dataset.q === q));
   };
   $('quality').onclick = (e) => {
@@ -233,7 +233,7 @@ async function init() {
 
     chrome.runtime.sendMessage({ type: 'probe', tabId: tab.id }).then((p) => {
       if (!p?.ok) {
-        $('quality').innerHTML = '<button data-q="best" class="on">Best</button><button data-q="audio">Audio</button>';
+        $('quality').innerHTML = '<button data-q="best" class="on">Best</button><button data-q="audio">Audio</button><button data-q="subs">Subtitles</button>';
         $('probeinfo').textContent = 'Could not read the qualities. Download will still try.';
         const details = [`Tape ${VERSION} · checking qualities`, `Page: ${tab.url}`, ...(p?.errors || [p?.error || 'no answer'])].join('\n');
         showError(p?.error || 'Could not read this video', details);
@@ -249,7 +249,7 @@ async function init() {
           $('scope').innerHTML = `<button data-s="all" class="on">All ${Number(p.playlist.count)} videos</button>`;
           $('page').textContent = p.playlist.title;
           $('quality').innerHTML = ['1080', '720', '480'].map((h) => `<button data-q="${h}">${h}p</button>`).join('')
-            + '<button data-q="audio">Audio</button>';
+            + '<button data-q="audio">Audio</button><button data-q="subs">Subtitles</button>';
           $('probeinfo').textContent = 'Each video in its own numbered file, in one folder.';
           setQ('1080');
           return;
@@ -272,7 +272,8 @@ async function init() {
       // Default: 1080p if offered, else the highest quality below it, else the highest.
       const def = opts.find((o) => o.height === 1080) || opts.find((o) => o.height < 1080) || opts[0];
       $('quality').insertAdjacentHTML('beforeend',
-        `<button data-q="audio" title="Sound only, as an .m4a file">Audio${p.audio?.size ? `<small>${fmtBytes(p.audio.size)}</small>` : ''}</button>`);
+        `<button data-q="audio" title="Sound only, as an .m4a file">Audio${p.audio?.size ? `<small>${fmtBytes(p.audio.size)}</small>` : ''}</button>`
+        + `<button data-q="subs" ${p.subtitles ? 'title="Subtitles only, as an .srt file"' : 'disabled title="No subtitles offered here"'}>Subtitles<small>only</small></button>`);
       setQ(opts.length > 1 && def ? String(def.height) : 'best');
     });
   } else {
