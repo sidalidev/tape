@@ -95,3 +95,5 @@ footer { line-height: 1.6; }
 .stream.dim { opacity: .55; }
 .streams.folded .stream:not(.on) { display: none; }
 .streams .more { align-self: flex-start; margin-left: 4px; }
+/* The last chip never stretches over a whole row when it wraps. */
+.seg button[data-q="subs"] { flex: none; padding-left: 14px; padding-right: 14px; }
