@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.4
+
+**New**
+- Subtitles only: saves the video's subtitles as an .srt file, without the video.
+- The panel lists the videos the tab played, each with a frame, its length, its size and Tape's pick. Folded until you open it; one click chooses another.
+
+**Improved**
+- Video ads are skipped: known ad servers and short streams are left out, and the longest stream is tried first.
+- Previews are refused: a result much shorter than the longest stream the tab played is skipped.
+- A video played by both the player and its file server shows once.
+- A subtitle the site refuses no longer fails the video download.
+- Update: when the files on disk are already the latest, the button reloads the extension instead of failing with "Already up to date".
+
 ## 0.5.3
 
 **New**
