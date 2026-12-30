@@ -232,6 +232,14 @@ async function init() {
     if (streams.length > 1) showStreams();
 
     chrome.runtime.sendMessage({ type: 'probe', tabId: tab.id }).then((p) => {
+      if (p?.notVideo) {
+        // Home, search, feeds: nothing to save until a video is open.
+        $('quality').innerHTML = '';
+        $('streams').textContent = '';
+        $('grab').disabled = true;
+        $('probeinfo').textContent = p.error;
+        return;
+      }
       if (!p?.ok) {
         $('quality').innerHTML = '<button data-q="best" class="on">Best</button><button data-q="audio">Audio</button><button data-q="subs">Subs</button>';
         $('probeinfo').textContent = 'Could not read the qualities. Download will still try.';

@@ -274,6 +274,7 @@ function chooseFolder(current) {
 
 function grab(msg) {
   if (!/^https?:\/\//.test(msg.pageUrl || '')) return { ok: false, error: 'Not a web page' };
+  if (YT_LISTING.test(msg.pageUrl)) return { ok: false, error: NOT_A_VIDEO };
   const running = allJobs().find((j) => j.pageUrl === msg.pageUrl && ACTIVE.has(j.status));
   if (running) return { ok: true, id: running.id, already: true };
   const job = {
@@ -591,27 +592,58 @@ function langName(key) {
 
 // Playlists and channels: a quick flat listing (titles only), never a full extraction.
 const LISTY = /[?&]list=|\/playlist|\/@[^/]+\/?(videos|streams|shorts)?\/?$|\/(channel|c|user)\/[^/]+\/?(videos)?\/?$|\/sets\/|\/album\//i;
-function playlistInfo(job) {
-  if (!LISTY.test(job.pageUrl)) return null;
-  const r = spawnSync(BIN.ytdlp, [...baseArgs(job).filter((a) => a !== '--no-playlist'), '--yes-playlist', '--flat-playlist', '-J', '--no-warnings', job.pageUrl],
-    { env: ENV, timeout: 45000, maxBuffer: 128 * 1024 * 1024, encoding: 'utf8' });
-  if (r.status !== 0) return null;
+// A YouTube Mix (list=RD...) is a radio YouTube keeps making up as it plays: listing it pages
+// through hundreds of videos, 25 at a time (15 s for 495), and "all of them" means nothing.
+// Its page is the video you are on. YouTube Music's own playlists (RDCLAK...) are real lists.
+const MIX = /^https:\/\/(([a-z]+\.)?youtube\.com|youtu\.be)\/[^#]*[?&]list=RD(?!CLAK)/;
+// YouTube's home, search and feeds only list videos: nothing to save there, and reading them
+// fully runs yt-dlp past any time limit.
+const YT_LISTING = /^https:\/\/(www\.|m\.|music\.)?youtube\.com\/(results|search|feed\/[^?#]*)?([?#]|$)/;
+const NOT_A_VIDEO = 'This page only lists videos. Open one, then Tape can save it.';
+
+async function playlistInfo(job) {
+  if (!LISTY.test(job.pageUrl) || MIX.test(job.pageUrl)) return null;
+  const out = await run(BIN.ytdlp, [...baseArgs(job).filter((a) => a !== '--no-playlist'), '--yes-playlist', '--flat-playlist', '-J', '--no-warnings', job.pageUrl],
+    { timeout: 45000 });
+  if (!out) return null;
   try {
-    const info = JSON.parse(r.stdout);
+    const info = JSON.parse(out);
     const count = info.playlist_count || (info.entries || []).length;
     // A channel lists its tabs (Videos, Shorts...): count the videos tab when there is one.
     return count > 1 ? { title: info.title || 'Playlist', count } : null;
   } catch { return null; }
 }
 
-async function probe(msg, retried = false) {
+async function probe(msg) {
+  const started = Date.now();
+  const res = await readQualities(msg);
+  const what = res.notVideo ? 'not a video' : res.options?.length ? `${res.options.length} qualities` : res.playlist ? 'a list' : 'nothing';
+  log('probe', `${Date.now() - started} ms,`, what, MIX.test(msg.pageUrl || '') ? '(mix)' : '');
+  return res;
+}
+
+async function readQualities(msg, retried = false) {
+  if (YT_LISTING.test(msg.pageUrl || '')) return { ok: false, notVideo: true, error: NOT_A_VIDEO, errors: [] };
   updateYtdlp();
   const job = { pageUrl: msg.pageUrl, userAgent: msg.userAgent, browser: msg.browser, media: msg.media || [] };
   await measureStreams(job);
+  // The list is counted while the video is read, not before it.
+  const listing = playlistInfo(job);
+  try {
+    // A playlist or channel page without a video: the list is all there is.
+    if (!/[?&]v=|\/watch\b/.test(job.pageUrl)) {
+      const playlist = await listing;
+      if (playlist) return { ok: true, playlist, options: [], audio: { size: null }, subtitles: null, errors: [] };
+    }
+    return await readVideo(job, msg, listing, retried);
+  } finally {
+    // The helper quits once it answers: never leave the listing running behind it.
+    await listing;
+  }
+}
+
+async function readVideo(job, msg, listing, retried) {
   const errors = [];
-  const playlist = playlistInfo(job);
-  const singleVideo = !playlist || /[?&]v=|\/watch\b/.test(job.pageUrl);
-  if (playlist && !singleVideo) return { ok: true, playlist, options: [], audio: { size: null }, subtitles: null, errors };
   for (const src of sources(job)) {
     const { info, err } = extract(job, src, 25000);
     if (!info) {
@@ -651,11 +683,11 @@ async function probe(msg, retried = false) {
     }
     const subs = pickSubtitles(info, msg.lang);
     return {
-      ok: true, source: src.label, title: info.title, duration, options, errors, audio: { size: audioSize || null }, playlist,
+      ok: true, source: src.label, title: info.title, duration, options, errors, audio: { size: audioSize || null }, playlist: await listing,
       subtitles: subs ? { lang: langName(subs.key), auto: subs.auto } : null,
     };
   }
-  if (!retried && errors.some((e) => STALE.test(e)) && updateYtdlp({ force: true, wait: true })) return probe(msg, true);
+  if (!retried && errors.some((e) => STALE.test(e)) && updateYtdlp({ force: true, wait: true })) return readQualities(msg, true);
   return { ok: false, error: errors[errors.length - 1] || 'Nothing to download on this page', errors };
 }
 

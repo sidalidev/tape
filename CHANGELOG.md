@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5
+
+**Improved**
+- YouTube Mix: the qualities show in about 3 seconds instead of 20. A Mix never ends, so Tape no longer counts its videos and saves the one you are on.
+- A video that belongs to a playlist: the playlist is counted while the video is read, not before.
+- YouTube's home, search and feed pages: the panel says at once to open a video, instead of trying for 25 seconds.
+
 ## 0.5.4
 
 **New**

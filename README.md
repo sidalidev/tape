@@ -22,7 +22,7 @@ No built-in browser, no second login, no captcha: Tape sees exactly what you see
   [aria2](https://aria2.github.io), optional).
 - **Whole playlists and channels**, one numbered file per video in one folder. A private or
   removed video is skipped, the rest still downloads, and running it again only fetches what
-  is new.
+  is new. A YouTube Mix never ends, so Tape saves the video you are on.
 - **Cover and details inside the file**: thumbnail, title, author, date.
 - **Your folder**: `~/Downloads/Tape` by default, any folder you pick from the panel.
 - **Trim or crop** a finished download in one click with [Snip](https://github.com/sidalidev/snip), its companion Mac app.
