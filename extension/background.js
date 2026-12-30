@@ -59,11 +59,21 @@ async function probeTab(tab, { fresh = false } = {}) {
   if (pending.has(k)) return pending.get(k);
   const run = (async () => {
     const res = await call({ cmd: 'probe', pageUrl: tab.url, media: await streamsOf(tab.id), ...(await context()) });
-    if (res?.ok) await chrome.storage.session.set({ [k]: { at: Date.now(), res } });
+    if (res?.ok) {
+      await chrome.storage.session.set({ [k]: { at: Date.now(), res } });
+      pruneProbes();
+    }
     return res;
   })().finally(() => pending.delete(k));
   pending.set(k, run);
   return run;
+}
+
+// Readings carry the video's cover: drop the stale ones so the session store never fills up.
+async function pruneProbes() {
+  const all = await chrome.storage.session.get(null);
+  const old = Object.keys(all).filter((k) => k.startsWith('probe:') && Date.now() - (all[k]?.at || 0) > PROBE_TTL);
+  if (old.length) await chrome.storage.session.remove(old);
 }
 
 const prefetchTimers = new Map();
@@ -124,6 +134,7 @@ async function watch() {
   try {
     for (;;) {
       const res = await call({ cmd: 'status' }).catch(() => null);
+      await relay(res?.jobs || []);
       const active = (res?.jobs || []).filter((j) => ACTIVE.has(j.status));
       if (!active.length) {
         const last = res?.jobs?.[0];
@@ -141,6 +152,56 @@ async function watch() {
     watching = false;
   }
 }
+
+// The Save button drawn on a video follows its download: progress, then saved or not.
+async function track(id, tabId, frameId) {
+  const { tracked = {} } = await chrome.storage.session.get('tracked');
+  tracked[id] = { tabId, frameId };
+  await chrome.storage.session.set({ tracked });
+  watch();
+}
+async function relay(jobs) {
+  const { tracked = {} } = await chrome.storage.session.get('tracked');
+  const ids = Object.keys(tracked);
+  if (!ids.length) return;
+  let changed = false;
+  for (const id of ids) {
+    const j = jobs.find((x) => x.id === id);
+    const msg = { type: 'tape-progress', id, status: j ? j.status : 'failed', percent: j?.percent || 0 };
+    chrome.tabs.sendMessage(tracked[id].tabId, msg, { frameId: tracked[id].frameId }).catch(() => {});
+    if (!j || !ACTIVE.has(j.status)) { delete tracked[id]; changed = true; }
+  }
+  if (changed) await chrome.storage.session.set({ tracked });
+}
+
+// ---- Right-click: save the page's video, or the one a link points to ----
+const MENUS = [
+  { id: 'page-video', title: 'Save video', contexts: ['page', 'video', 'audio', 'frame'], quality: '1080' },
+  { id: 'page-audio', title: 'Save audio only', contexts: ['page', 'video', 'audio', 'frame'], quality: 'audio' },
+  { id: 'link-video', title: 'Save linked video', contexts: ['link'], quality: '1080' },
+  { id: 'link-audio', title: 'Save linked audio only', contexts: ['link'], quality: 'audio' },
+];
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    for (const m of MENUS) chrome.contextMenus.create({ id: m.id, title: m.title, contexts: m.contexts, documentUrlPatterns: ['http://*/*', 'https://*/*'] });
+  });
+});
+const flagError = () => {
+  chrome.action.setBadgeBackgroundColor({ color: '#C0392B' });
+  chrome.action.setBadgeText({ text: '!' });
+};
+async function grabUrl(url, quality) {
+  const res = await call({ cmd: 'grab', stream: null, playlist: null, pageUrl: url, title: '', media: [], quality, ...(await context()) });
+  watch();
+  return res;
+}
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const m = MENUS.find((x) => x.id === info.menuItemId);
+  if (!m || !tab) return;
+  const link = m.id.startsWith('link') && /^https?:\/\//.test(info.linkUrl || '') ? info.linkUrl : null;
+  const res = await (link ? grabUrl(link, m.quality) : grabTab(tab, m.quality)).catch(() => null);
+  if (!res?.ok) flagError();
+});
 
 // ---- Updates: once a day, applied when nothing is downloading ----
 async function checkForUpdate({ apply = true } = {}) {
@@ -172,11 +233,16 @@ chrome.commands.onCommand.addListener(async (cmd) => {
 });
 
 // ---- Messages from the panel ----
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     try {
       if (msg.type === 'grab') {
         reply(await grabTab(await chrome.tabs.get(msg.tabId), msg.quality, msg.playlist, msg.stream));
+      } else if (msg.type === 'quick-grab' && sender.tab) {
+        // From the Save button drawn on a video.
+        const res = await grabTab(sender.tab, msg.quality === 'audio' ? 'audio' : '1080');
+        if (res?.ok && res.id) await track(res.id, sender.tab.id, sender.frameId || 0);
+        reply(res);
       } else if (msg.type === 'streams-info') {
         reply(await call({ cmd: 'streams-info', media: await streamsOf(msg.tabId), ...(await context()) }));
       } else if (msg.type === 'probe') {

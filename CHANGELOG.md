@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+**New**
+- A Save button on the video you point at: Video or Audio, right on the player. It follows the download and turns green when the file is saved. It goes away when the pointer rests, like the player's own controls, and one switch in the panel turns it off.
+- Right-click a video, or a link to one, and pick Tape: the video, or its audio only. A search result or a thumbnail is saved without opening it.
+- A new panel: the video's cover and length at the top, then what to save (Video, Audio or Subtitles) and its quality, and one big button that says what it will save and how big it is.
+- Your downloads wind like a cassette: the tape goes from one reel to the other as the file comes in, and a check pops when it is done.
+
+**Improved**
+- Every choice moves smoothly, and nothing moves when your system asks for less motion.
+- The panel uses the typefaces of the other sidali.dev apps, Bricolage Grotesque and Figtree, shipped inside the extension.
+
 ## 0.5.6
 
 **Improved**

@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const ACTIVE = new Set(['starting', 'downloading', 'merging']);
 const VERSION = chrome.runtime.getManifest().version;
+const MAC = /Mac/.test(navigator.platform);
 const host = (payload) => chrome.runtime.sendMessage({ type: 'host', payload });
 let tab;
 let lastJobs = [];
@@ -25,6 +26,15 @@ const fmtDuration = (s) => {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   return h ? `${h} h ${m} min` : `${m} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
+};
+// On the cover, like a player: 1:02:07, 4:05.
+const fmtClock = (s) => {
+  if (!s) return '';
+  s = Math.round(s);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 const ago = (t) => {
   const s = (Date.now() - t) / 1000;
@@ -63,6 +73,31 @@ function showError(text, details) {
   $('msg').querySelector('.copy').onclick = (e) => copy(details, e.target);
 }
 
+// ---- Segmented controls: the puck slides under the chosen button ----
+function placePuck(seg, still = false) {
+  let puck = seg.querySelector('.puck');
+  if (!puck) {
+    puck = document.createElement('i');
+    puck.className = 'puck';
+    seg.prepend(puck);
+    still = true;
+  }
+  const on = seg.querySelector('button.on');
+  if (!on || seg.hidden) return;
+  puck.classList.toggle('still', still);
+  puck.style.width = `${on.offsetWidth}px`;
+  puck.style.height = `${on.offsetHeight}px`;
+  puck.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+  if (still) requestAnimationFrame(() => puck.classList.remove('still'));
+}
+function choose(seg, btn) {
+  seg.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('on', b === btn);
+    if (b.getAttribute('role') === 'radio') b.setAttribute('aria-checked', String(b === btn));
+  });
+  placePuck(seg);
+}
+
 // ---- Downloads list ----
 function stateLine(j) {
   switch (j.status) {
@@ -82,34 +117,79 @@ function stateLine(j) {
   }
 }
 
+// Two reels: the tape winds from the left one to the right one as the download goes.
+const MINI = `<svg class="mini" viewBox="0 0 54 36" aria-hidden="true">
+  <rect class="body-c" x="1" y="1" width="52" height="34" rx="10"/>
+  <circle class="pack a" cx="16" cy="17" r="12"/><circle class="pack b" cx="38" cy="17" r="4"/>
+  <g class="spin"><circle class="hub" cx="16" cy="17" r="4.4"/><path class="spoke" d="M16 14.4v1.4M18.25 18.3l-1.2-.7M13.75 18.3l1.2-.7"/></g>
+  <g class="spin"><circle class="hub" cx="38" cy="17" r="4.4"/><path class="spoke" d="M38 14.4v1.4M40.25 18.3l-1.2-.7M35.75 18.3l1.2-.7"/></g>
+  <g class="mark ok"><circle cx="45" cy="27" r="7.5"/><path d="M41.6 27.2l2.4 2.3 4.4-4.6"/></g>
+  <g class="mark no"><circle cx="45" cy="27" r="7.5"/><path d="M45 23.4v4.2M45 30.6v.1"/></g>
+</svg>`;
+const EMPTY = `<div class="empty">${MINI.replace('class="mini"', 'class="mini still"')}<span>Your downloads will show up here</span></div>`;
+
+let firstRender = true;
+const lastStatus = new Map();
 function renderJobs(jobs) {
   lastJobs = jobs;
   const box = $('jobs');
-  if (!jobs.length) { box.innerHTML = '<div class="empty">Your downloads will show up here</div>'; return; }
-  box.innerHTML = jobs.map((j) => {
-    const [left, right] = stateLine(j);
-    const active = ACTIVE.has(j.status);
-    return `<div class="job ${esc(j.status)}" data-id="${esc(j.id)}">
-      <div class="t" title="${esc(j.title)}">${esc(j.title)}</div>
-      <div class="s"><span class="state">${esc(left)}</span><span>${esc(right)}</span></div>
-      ${active ? `<div class="bar ${j.percent ? '' : 'indet'}"><i style="width:${Number(j.percent) || 0}%"></i></div>` : ''}
-      ${j.subs && j.status !== 'failed' ? `<div class="cc">Subtitles: ${esc(j.subs)}</div>` : ''}
-      ${j.status === 'failed' && j.error ? `<div class="err">${esc(j.error)}</div>` : ''}
-      <div class="actions">
-        ${active ? '<button data-a="cancel">Cancel</button>' : ''}
-        ${j.status === 'done' && snipInstalled && !j.items && j.quality !== 'subs' ? '<button data-a="edit" title="Trim or crop in Snip">Edit</button>' : ''}
-        ${j.status === 'done' ? '<button data-a="reveal">Show in folder</button>' : ''}
-        ${['failed', 'cancelled'].includes(j.status) ? '<button data-a="retry">Retry</button>' : ''}
-        ${j.status === 'failed' ? '<button data-a="copy">Copy error</button>' : ''}
-        ${!active ? '<button data-a="forget">Remove</button>' : ''}
-      </div>
-    </div>`;
-  }).join('');
+  document.body.classList.toggle('busy', jobs.some((j) => ACTIVE.has(j.status)));
+  if (!jobs.length) {
+    if (!box.querySelector('.empty')) box.innerHTML = EMPTY;
+    firstRender = false;
+    return;
+  }
+  box.querySelector('.empty')?.remove();
+  const seen = new Set();
+  jobs.forEach((j, i) => {
+    seen.add(j.id);
+    let el = box.querySelector(`.job[data-id="${CSS.escape(j.id)}"]`);
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.id = j.id;
+      el.innerHTML = `${MINI}<div class="body"><div class="t"></div><div class="s"><span class="state"></span><span class="right"></span></div><div class="extra"></div><div class="actions"></div></div>`;
+      el.style.setProperty('--i', firstRender ? i : 0);
+      el.dataset.enter = '1';
+    }
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+    updateJob(el, j);
+  });
+  for (const el of [...box.querySelectorAll('.job')]) if (!seen.has(el.dataset.id)) el.remove();
+  firstRender = false;
+}
+
+function updateJob(el, j) {
+  const active = ACTIVE.has(j.status);
+  const before = lastStatus.get(j.id);
+  lastStatus.set(j.id, j.status);
+  el.className = `job ${j.status}${el.dataset.enter ? ' enter' : ''}${before && before !== 'done' && j.status === 'done' ? ' just-done' : ''}`;
+  const [left, right] = stateLine(j);
+  el.querySelector('.t').textContent = j.title;
+  el.querySelector('.t').title = j.title;
+  el.querySelector('.state').textContent = left;
+  el.querySelector('.right').textContent = right;
+  const p = j.status === 'done' ? 1 : Math.max(0, Math.min(1, (j.percent || 0) / 100));
+  el.querySelector('.pack.a').style.r = `${4 + 8 * (1 - p)}px`;
+  el.querySelector('.pack.b').style.r = `${4 + 8 * p}px`;
+  const extra = [
+    j.subs && j.status !== 'failed' ? `<div class="cc">Subtitles: ${esc(j.subs)}</div>` : '',
+    j.status === 'failed' && j.error ? `<div class="err">${esc(j.error)}</div>` : '',
+  ].join('');
+  if (el.querySelector('.extra').innerHTML !== extra) el.querySelector('.extra').innerHTML = extra;
+  const actions = [
+    active ? '<button data-a="cancel">Cancel</button>' : '',
+    j.status === 'done' && snipInstalled && !j.items && j.quality !== 'subs' ? '<button data-a="edit" title="Trim or crop in Snip">Edit</button>' : '',
+    j.status === 'done' ? '<button data-a="reveal">Show in folder</button>' : '',
+    ['failed', 'cancelled'].includes(j.status) ? '<button data-a="retry">Retry</button>' : '',
+    j.status === 'failed' ? '<button data-a="copy">Copy error</button>' : '',
+    !active ? '<button data-a="forget">Remove</button>' : '',
+  ].join('');
+  if (el.querySelector('.actions').innerHTML !== actions) el.querySelector('.actions').innerHTML = actions;
 }
 
 async function showCachedJobs() {
-  const { lastStatus } = await chrome.storage.session.get('lastStatus');
-  if (lastStatus) renderJobs(lastStatus);
+  const { lastStatus: cached } = await chrome.storage.session.get('lastStatus');
+  if (cached) renderJobs(cached);
 }
 
 async function refresh() {
@@ -131,7 +211,7 @@ async function showBanner() {
   const b = $('banner');
   if (justUpdated) {
     b.hidden = false;
-    b.innerHTML = `<span>Tape was updated to ${esc(justUpdated)}.</span><button id="ok">OK</button>`;
+    b.innerHTML = `<span>Tape was updated to ${esc(justUpdated)}.</span><button id="ok">Close</button>`;
     $('ok').onclick = () => { chrome.storage.local.remove('justUpdated'); b.hidden = true; };
   } else if (update?.available) {
     b.hidden = false;
@@ -150,18 +230,16 @@ async function showDir() {
   $('dirname').title = outDir || '~/Downloads/Tape';
 }
 
-// ---- Current page ----
 // ---- The videos the tab played, side by side, with the one Tape would pick marked ----
 let pickedStream = null;
 let pickedIsBest = true;
 async function showStreams() {
   const box = $('streamlist');
   box.hidden = false;
-  box.innerHTML = '<div class="hint">Looking at each video…</div>';
+  box.innerHTML = '<div class="note">Looking at each video…</div>';
   const res = await chrome.runtime.sendMessage({ type: 'streams-info', tabId: tab.id }).catch(() => null);
   if (!res?.ok || !res.items?.length) { box.hidden = true; return; }
   if (res.items.length < 2 && !res.ads) { box.hidden = true; return; }
-  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   box.innerHTML = res.items.map((i, n) => {
     const facts = [i.duration ? fmtDuration(i.duration) : null, i.height ? `${Number(i.height)}p` : null, i.size ? fmtBytes(i.size) : null].filter(Boolean).join(' · ');
     const tag = i.best ? '<span class="tag">Probably this one</span>'
@@ -190,6 +268,113 @@ async function showStreams() {
   };
 }
 
+// ---- What to save: the kind (video, audio, subtitles), and the quality for a video ----
+const pick = { kind: 'video', height: 1080, options: [], audio: null, subs: null, playlist: null, scope: 'one', known: false };
+const chosenQuality = () => (pick.kind === 'video' ? (pick.height ? String(pick.height) : 'best') : pick.kind);
+
+function paintButton() {
+  const all = pick.scope === 'all' && pick.playlist;
+  const n = all ? Number(pick.playlist.count) : 0;
+  const label = { video: all ? `Save ${n} videos` : 'Save video', audio: all ? `Save ${n} as audio` : 'Save audio',
+    subs: all ? `Save ${n} subtitles` : 'Save subtitles' }[pick.kind];
+  let detail = '';
+  if (pick.kind === 'video') {
+    const o = pick.options.find((x) => x.height === pick.height);
+    detail = pick.height ? [`${pick.height}p`, !all && o?.size ? fmtBytes(o.size) : ''].filter(Boolean).join(' · ') : 'Best quality';
+    if (!pick.known && !all) detail = 'Up to 1080p';
+  } else if (pick.kind === 'audio') {
+    detail = ['M4A', !all && pick.audio?.size ? fmtBytes(pick.audio.size) : ''].filter(Boolean).join(' · ');
+  } else {
+    detail = pick.subs ? `${pick.subs.lang}${pick.subs.auto ? ' (automatic)' : ''} · SRT` : 'SRT';
+  }
+  $('grablabel').textContent = label;
+  $('grabdetail').textContent = detail;
+  $('substoggle').classList.toggle('off', pick.kind !== 'video' || (pick.known && !pick.subs));
+  $('quality').hidden = pick.kind !== 'video' || (!pick.options.length && pick.known && !pick.playlist);
+}
+
+function paintChips() {
+  const box = $('quality');
+  const heights = pick.playlist && !pick.options.length ? [1080, 720, 480].map((h) => ({ height: h })) : pick.options;
+  if (heights.length <= 1) {
+    const o = heights[0];
+    box.innerHTML = `<span class="note">${o?.height ? `${Number(o.height)}p is the only quality offered.` : 'One quality is offered.'}</span>`;
+    pick.height = o?.height || 0;
+    return;
+  }
+  box.style.setProperty('--n', Math.min(4, heights.length));
+  box.innerHTML = heights.map((o, i) => `<button data-h="${Number(o.height)}" style="animation-delay:${i * 30}ms">${Number(o.height)}p${o.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`).join('');
+  // Default: 1080p if offered, else the highest quality below it, else the highest.
+  const def = heights.find((o) => o.height === 1080) || heights.find((o) => o.height < 1080) || heights[0];
+  if (!heights.some((o) => o.height === pick.height)) pick.height = def.height;
+  box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.h) === pick.height));
+}
+
+function showProbe(p) {
+  $('cover').classList.remove('loading');
+  if (p?.notVideo) {
+    // Home, search, feeds: nothing to save until a video is open.
+    $('page').textContent = 'Open a video to save it';
+    $('streams').textContent = p.error;
+    $('kind').hidden = true;
+    $('quality').hidden = true;
+    $('substoggle').hidden = true;
+    $('grab').disabled = true;
+    $('grabdetail').textContent = 'Or right-click a video link';
+    return;
+  }
+  if (!p?.ok) {
+    pick.known = false;
+    pick.options = [];
+    $('quality').innerHTML = '<span class="note">Could not read the qualities. Saving will still try.</span>';
+    const details = [`Tape ${VERSION} · checking qualities`, `Page: ${tab.url}`, ...(p?.errors || [p?.error || 'no answer'])].join('\n');
+    showError(p?.error || 'Could not read this video', details);
+    paintButton();
+    return;
+  }
+  pick.known = true;
+  pick.options = (p.options || []).filter((o) => o.height).sort((a, b) => b.height - a.height);
+  pick.audio = p.audio || null;
+  pick.subs = p.subtitles || null;
+  pick.playlist = p.playlist || null;
+  if (p.title) $('page').textContent = p.title;
+  if (p.cover) {
+    $('coverimg').src = p.cover;
+    $('coverimg').hidden = false;
+  }
+  if (p.duration) {
+    $('duration').textContent = fmtClock(p.duration);
+    $('duration').hidden = false;
+  }
+  const where = (() => { try { return new URL(tab.url).hostname.replace(/^www\./, ''); } catch { return ''; } })();
+  const facts = [where, pick.options.length > 1 ? `${pick.options.length} qualities` : ''];
+  if (pick.playlist) {
+    $('scope').hidden = false;
+    $('scopeall').textContent = `All ${Number(pick.playlist.count)} videos`;
+    $('listbadge').textContent = `${Number(pick.playlist.count)} videos`;
+    $('listbadge').hidden = false;
+    if (!pick.options.length) {
+      // A playlist or channel page with no single video: the whole list is the only choice.
+      pick.scope = 'all';
+      $('scope').hidden = true;
+      $('page').textContent = pick.playlist.title;
+      facts.push('each video in its own numbered file');
+    } else {
+      placePuck($('scope'), true);
+    }
+  }
+  $('streams').textContent = facts.filter(Boolean).join(' · ');
+  $('subslabel').textContent = pick.subs
+    ? `Subtitles inside: ${pick.subs.lang}${pick.subs.auto ? ' (automatic)' : ''}`
+    : 'Subtitles inside the video (none offered here)';
+  const subsBtn = $('kind').querySelector('[data-k="subs"]');
+  subsBtn.disabled = !pick.subs && !pick.playlist;
+  subsBtn.title = subsBtn.disabled ? 'No subtitles offered here' : 'Subtitles only, as an .srt file';
+  if (subsBtn.disabled && pick.kind === 'subs') { pick.kind = 'video'; choose($('kind'), $('kind').querySelector('[data-k="video"]')); }
+  paintChips();
+  paintButton();
+}
+
 async function init() {
   showCachedJobs();
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -197,110 +382,72 @@ async function init() {
   $('page').textContent = ok ? tab.title || tab.url : 'Open a page with a video';
   $('grab').disabled = !ok;
   showBanner();
-
   showDir();
-  let playlist = null;
-  let scope = 'one';
+  placePuck($('kind'), true);
+
+  $('kind').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    pick.kind = b.dataset.k;
+    choose($('kind'), b);
+    paintButton();
+  };
   $('scope').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    scope = b.dataset.s;
-    document.querySelectorAll('#scope button').forEach((x) => x.classList.toggle('on', x === b));
-  };
-
-  const { subtitles = true } = await chrome.storage.local.get('subtitles');
-  $('subs').checked = subtitles;
-  $('subs').onchange = () => chrome.storage.local.set({ subtitles: $('subs').checked });
-
-  let chosen = '1080';
-  const setQ = (q) => {
-    chosen = q;
-    $('subs').closest('.toggle').style.opacity = q === 'audio' || q === 'subs' ? 0.4 : 1;
-    document.querySelectorAll('#quality button').forEach((b) => b.classList.toggle('on', b.dataset.q === q));
+    pick.scope = b.dataset.s;
+    choose($('scope'), b);
+    paintButton();
   };
   $('quality').onclick = (e) => {
     const b = e.target.closest('button');
-    if (b) setQ(b.dataset.q);
+    if (!b) return;
+    pick.height = Number(b.dataset.h);
+    $('quality').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    paintButton();
   };
 
+  const { subtitles = true, videoButton = true } = await chrome.storage.local.get(['subtitles', 'videoButton']);
+  $('subs').checked = subtitles;
+  $('subs').onchange = () => chrome.storage.local.set({ subtitles: $('subs').checked });
+  $('videobtn').checked = videoButton;
+  $('videobtn').onchange = () => chrome.storage.local.set({ videoButton: $('videobtn').checked });
+
   if (ok) {
+    $('cover').classList.add('loading');
     const streams = (await chrome.storage.session.get(`media:${tab.id}`))[`media:${tab.id}`] || [];
-    $('streams').textContent = streams.length
-      ? `${streams.length} video stream${streams.length > 1 ? 's' : ''} seen on this page`
-      : 'Tip: start the video first, Tape then sees its stream.';
-
     if (streams.length > 1) showStreams();
-
     chrome.runtime.sendMessage({ type: 'probe', tabId: tab.id }).then((p) => {
-      if (p?.notVideo) {
-        // Home, search, feeds: nothing to save until a video is open.
-        $('quality').innerHTML = '';
-        $('streams').textContent = '';
-        $('grab').disabled = true;
-        $('probeinfo').textContent = p.error;
-        return;
-      }
-      if (!p?.ok) {
-        $('quality').innerHTML = '<button data-q="best" class="on">Best</button><button data-q="audio">Audio</button><button data-q="subs">Subs</button>';
-        $('probeinfo').textContent = 'Could not read the qualities. Download will still try.';
-        const details = [`Tape ${VERSION} · checking qualities`, `Page: ${tab.url}`, ...(p?.errors || [p?.error || 'no answer'])].join('\n');
-        showError(p?.error || 'Could not read this video', details);
-        return;
-      }
-      if (p.playlist) {
-        playlist = p.playlist;
-        $('scope').hidden = false;
-        $('scopeall').textContent = `All ${Number(p.playlist.count)} videos`;
-        if (!p.options.length) {
-          // A playlist or channel page with no single video: the whole list is the only choice.
-          scope = 'all';
-          $('scope').innerHTML = `<button data-s="all" class="on">All ${Number(p.playlist.count)} videos</button>`;
-          $('page').textContent = p.playlist.title;
-          $('quality').innerHTML = ['1080', '720', '480'].map((h) => `<button data-q="${h}">${h}p</button>`).join('')
-            + '<button data-q="audio">Audio</button><button data-q="subs">Subs</button>';
-          $('probeinfo').textContent = 'Each video in its own numbered file, in one folder.';
-          setQ('1080');
-          return;
-        }
-      }
-      const opts = p.options.filter((o) => o.height);
-      if (opts.length <= 1) {
-        const o = opts[0] || p.options[0];
-        $('quality').innerHTML = `<button data-q="best">${o?.height ? `${Number(o.height)}p` : 'Original'}${o?.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`;
-        $('probeinfo').textContent = 'Only one quality is offered.';
-      } else {
-        $('quality').innerHTML = opts.map((o, i) =>
-          `<button data-q="${Number(o.height)}">${Number(o.height)}p${o.size ? `<small>${fmtBytes(o.size)}</small>` : ''}</button>`).join('');
-        $('probeinfo').textContent = `${opts.length} qualities offered.`;
-      }
-      if (p.duration) $('probeinfo').textContent += ` ${fmtDuration(p.duration)}.`;
-      $('subslabel').textContent = p.subtitles
-        ? `Subtitles: ${p.subtitles.lang}${p.subtitles.auto ? ' (automatic)' : ''}`
-        : 'Subtitles (none offered here)';
-      // Default: 1080p if offered, else the highest quality below it, else the highest.
-      const def = opts.find((o) => o.height === 1080) || opts.find((o) => o.height < 1080) || opts[0];
-      $('quality').insertAdjacentHTML('beforeend',
-        `<button data-q="audio" title="Sound only, as an .m4a file">Audio${p.audio?.size ? `<small>${fmtBytes(p.audio.size)}</small>` : ''}</button>`
-        + `<button data-q="subs" ${p.subtitles ? 'title="Subtitles only, as an .srt file"' : 'disabled title="No subtitles offered here"'}>Subs<small>only</small></button>`);
-      setQ(opts.length > 1 && def ? String(def.height) : 'best');
+      showProbe(p);
+      if (!p?.ok && !p?.notVideo && !streams.length) $('probeinfo').textContent = 'Start the video, then open Tape again: it will see its stream.';
+      else if (streams.length) $('probeinfo').textContent = `${streams.length} video stream${streams.length > 1 ? 's' : ''} seen on this page.`;
     });
   } else {
-    $('quality').innerHTML = '';
+    $('kind').hidden = true;
+    $('quality').hidden = true;
+    $('substoggle').hidden = true;
+    $('grabdetail').textContent = '';
+    $('streams').textContent = 'Tape saves the video of the page you are on.';
   }
+  paintButton();
 
   $('grab').onclick = async () => {
-    $('grab').disabled = true;
+    const btn = $('grab');
+    btn.disabled = true;
+    btn.classList.remove('sent');
+    void btn.offsetWidth;
+    btn.classList.add('sent');
     $('msg').className = 'msg';
-    $('msg').textContent = 'Starting…';
-    const res = await chrome.runtime.sendMessage({ type: 'grab', tabId: tab.id, quality: chosen, playlist: scope === 'all' ? playlist : null,
+    $('msg').textContent = '';
+    $('grablabel').textContent = 'Starting…';
+    const res = await chrome.runtime.sendMessage({ type: 'grab', tabId: tab.id, quality: chosenQuality(), playlist: pick.scope === 'all' ? pick.playlist : null,
       stream: pickedStream && !pickedIsBest ? pickedStream : null });
     if (res?.ok) {
-      $('msg').textContent = res.already ? 'Already downloading this page.' : 'Started.';
-      setTimeout(() => { $('msg').textContent = ''; }, 2500);
+      $('grablabel').textContent = res.already ? 'Already saving' : 'Saving, see below';
     } else {
       showError(res?.error || 'Could not start.', `Tape ${VERSION}\nPage: ${tab.url}\nError: ${res?.error}`);
     }
-    setTimeout(() => { $('grab').disabled = false; }, 2500);
+    setTimeout(() => { btn.disabled = false; paintButton(); }, 2200);
     refresh();
   };
 
@@ -318,5 +465,6 @@ async function init() {
   setInterval(refresh, 1000);
 }
 
-document.getElementById("ver").textContent = `Tape ${VERSION}`;
+$('ver').textContent = `Tape ${VERSION}`;
+if (!MAC) document.querySelectorAll('footer kbd').forEach((k, i) => { k.textContent = ['Alt', 'Shift', 'D'][i]; });
 init();

@@ -6,36 +6,77 @@
 </head>
 <body>
   <header>
-    <div class="brand"><img src="icons/icon32.png" alt="">Tape</div>
-    <button id="folder" class="ghost" title="Open the Downloads/Tape folder">Open folder</button>
+    <div class="brand">
+      <svg class="logo" id="logo" viewBox="0 0 128 128" aria-hidden="true">
+        <rect x="4" y="4" width="120" height="120" rx="30" class="logo-bg"/>
+        <rect x="20" y="34" width="88" height="60" rx="12" class="logo-line" stroke-width="8"/>
+        <circle cx="46" cy="60" r="9" class="logo-line reel" stroke-width="7" stroke-dasharray="11.1 3"/>
+        <circle cx="82" cy="60" r="9" class="logo-line reel" stroke-width="7" stroke-dasharray="11.1 3"/>
+        <path d="M38 94 L44 82 H84 L90 94" class="logo-line" stroke-width="7"/>
+      </svg>
+      <span>Tape</span>
+    </div>
+    <button id="folder" class="ghost" title="Open the folder Tape saves to">Open folder</button>
   </header>
 
   <div id="banner" class="banner" hidden></div>
 
-  <section class="hero">
-    <div id="page" class="page"></div>
-    <div id="streams" class="hint"></div>
+  <main class="hero" id="hero">
+    <div class="cover" id="cover">
+      <div class="deck" aria-hidden="true">
+        <svg viewBox="0 0 120 76">
+          <rect x="3" y="3" width="114" height="70" rx="14" class="deck-body"/>
+          <rect x="22" y="20" width="76" height="28" rx="14" class="deck-window"/>
+          <g class="deck-reel"><circle cx="40" cy="34" r="8"/><path d="M40 28v3M40 37v3M34 34h3M43 34h3"/></g>
+          <g class="deck-reel"><circle cx="80" cy="34" r="8"/><path d="M80 28v3M80 37v3M74 34h3M83 34h3"/></g>
+          <path d="M30 73 L36 60 H84 L90 73" class="deck-foot"/>
+        </svg>
+      </div>
+      <img id="coverimg" alt="" hidden>
+      <span class="badge" id="duration" hidden></span>
+      <span class="badge left" id="listbadge" hidden></span>
+    </div>
+
+    <h1 id="page" class="title"></h1>
+    <p id="streams" class="meta"></p>
     <div id="streamlist" class="streams" hidden></div>
+
     <div class="seg scope" id="scope" hidden>
       <button data-s="one" class="on">This video</button>
       <button data-s="all" id="scopeall">Whole playlist</button>
     </div>
-    <div class="row">
-      <div class="seg" id="quality"><span class="checking">Checking qualities…</span></div>
-      <button id="grab" class="primary">Download</button>
+
+    <div class="seg kind" id="kind" role="radiogroup" aria-label="What to save">
+      <button data-k="video" class="on" role="radio" aria-checked="true">Video</button>
+      <button data-k="audio" role="radio" aria-checked="false">Audio</button>
+      <button data-k="subs" role="radio" aria-checked="false">Subtitles</button>
     </div>
-    <label class="toggle">
+
+    <div class="chips" id="quality" aria-label="Quality">
+      <span class="skel"></span><span class="skel"></span><span class="skel"></span><span class="skel"></span>
+    </div>
+
+    <button id="grab" class="primary">
+      <span class="go">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+        <span id="grablabel">Save video</span>
+      </span>
+      <span id="grabdetail" class="detail">Reading qualities…</span>
+    </button>
+
+    <label class="toggle" id="substoggle">
       <input type="checkbox" id="subs">
       <span class="switch"></span>
-      <span id="subslabel">Subtitles in the video's language</span>
+      <span id="subslabel">Subtitles inside the video</span>
     </label>
+
     <div class="saveto">
-      <span>Save to <b id="dirname">Downloads/Tape</b></span>
+      <span>Saves to <b id="dirname">Downloads/Tape</b></span>
       <button id="choosedir" class="link">Change</button>
     </div>
-    <div id="probeinfo" class="hint small"></div>
+    <div id="probeinfo" class="note"></div>
     <div id="msg" class="msg"></div>
-  </section>
+  </main>
 
   <section>
     <div class="list-head">
@@ -45,7 +86,19 @@
     <div id="jobs"></div>
   </section>
 
-  <footer>⌥⇧D downloads without opening this panel<br><span id="ver"></span> · <a href="https://github.com/sidalidev/tape" target="_blank">Source</a> · No account, no tracking</footer>
+  <section class="prefs">
+    <label class="toggle">
+      <input type="checkbox" id="videobtn">
+      <span class="switch"></span>
+      <span>Save button on videos, when you point at them</span>
+    </label>
+  </section>
+
+  <footer>
+    <p>Right-click a video, or a link to one, and pick <b>Tape</b>.</p>
+    <p><kbd>⌥</kbd><kbd>⇧</kbd><kbd>D</kbd> saves without opening this panel.</p>
+    <p><span id="ver"></span> · <a href="https://github.com/sidalidev/tape" target="_blank">Source</a> · No account, no tracking</p>
+  </footer>
   <script src="popup.js"></script>
 </body>
 </html>

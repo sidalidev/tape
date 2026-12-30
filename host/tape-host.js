@@ -643,6 +643,15 @@ async function readQualities(msg, retried = false) {
   }
 }
 
+// The video's own picture, small, for the panel. Fetched here, so the panel loads nothing from the web.
+async function coverOf(job, info) {
+  const url = info.thumbnail;
+  if (!publicHttpUrl(url)) return null;
+  const jpg = await run(path.join(path.dirname(BIN.ffprobe), 'ffmpeg'), ['-v', 'error', ...(job.userAgent ? ['-user_agent', job.userAgent] : []),
+    '-i', url, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], { timeout: 6000, binary: true });
+  return jpg && jpg.length && jpg.length < 400000 ? `data:image/jpeg;base64,${jpg.toString('base64')}` : null;
+}
+
 async function readVideo(job, msg, listing, retried) {
   const errors = [];
   for (const src of sources(job)) {
@@ -683,8 +692,9 @@ async function readVideo(job, msg, listing, retried) {
       } catch {}
     }
     const subs = pickSubtitles(info, msg.lang);
+    const [cover, playlist] = await Promise.all([coverOf(job, info), listing]);
     return {
-      ok: true, source: src.label, title: info.title, duration, options, errors, audio: { size: audioSize || null }, playlist: await listing,
+      ok: true, source: src.label, title: info.title, duration, options, errors, audio: { size: audioSize || null }, playlist, cover,
       subtitles: subs ? { lang: langName(subs.key), auto: subs.auto } : null,
     };
   }

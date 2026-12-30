@@ -8,10 +8,17 @@ No built-in browser, no second login, no captcha: Tape sees exactly what you see
 
 ![Tape panel](docs/panel.png)
 
+![The Save button Tape draws on a video](docs/video-button.png)
+
 ## What it does
 
 - **One click or one shortcut.** `⌥⇧D` (Alt+Shift+D) downloads the video in the current tab.
   `⌥⇧G` opens the panel.
+- **Right-click to save.** Right-click a video, or a link to one (a search result, a
+  thumbnail), and pick Tape: the video, or its audio only.
+- **A Save button on the video.** Point at a video and a small Save button shows in its
+  corner: Video or Audio. It follows the download and tells you when it is saved. One switch in
+  the panel turns it off.
 - **Real qualities.** The panel reads what the video actually offers (1080p, 720p, ...) with
   the size of each, before you download.
 - **Subtitles in the video's own language**, embedded in the file. Real subtitles first,
