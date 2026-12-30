@@ -24,7 +24,7 @@ No built-in browser, no second login, no captcha: Tape sees exactly what you see
   removed video is skipped, the rest still downloads, and running it again only fetches what
   is new. A YouTube Mix never ends, so Tape saves the video you are on.
 - **Cover and details inside the file**: thumbnail, title, author, date.
-- **Your folder**: `~/Downloads/Tape` by default, any folder you pick from the panel.
+- **Your folder**: `~/Downloads/Tape` by default, any folder you pick from the panel. Only finished files land there.
 - **Trim or crop** a finished download in one click with [Snip](https://github.com/sidalidev/snip), its companion Mac app.
 - **Audio only** when you just want the sound, as an `.m4a`.
 - **Subtitles only** when you just want the text, as an `.srt`, when the site offers them.

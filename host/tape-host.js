@@ -335,9 +335,10 @@ async function handle(msg) {
       return { ok: true };
     case 'forget':
       try { fs.unlinkSync(jobPath(msg.id)); } catch {}
+      if (job && !ACTIVE.has(job.status)) fs.rmSync(workDir(job), { recursive: true, force: true });
       return { ok: true };
     case 'clear':
-      for (const j of allJobs()) if (!ACTIVE.has(j.status)) { try { fs.unlinkSync(jobPath(j.id)); } catch {} }
+      for (const j of allJobs()) if (!ACTIVE.has(j.status)) { try { fs.unlinkSync(jobPath(j.id)); } catch {} fs.rmSync(workDir(j), { recursive: true, force: true }); }
       return { ok: true };
     case 'open-folder': {
       const dir = validDir(msg.dir) || OUT_DIR;
@@ -778,9 +779,29 @@ function runYtdlp(job, args, stepLabel) {
   });
 }
 
+// Each download works in its own folder and lands in yours only when it is finished: its pieces
+// (.part, the original stream, the cover picture) never show up there, and two downloads can never
+// write the same file. The file name must stay relative: with an absolute one, yt-dlp ignores these
+// paths and works in your folder itself.
+const workDir = (job) => path.join(STATE_DIR, 'tmp', job.id);
+const placeArgs = (job, home) => ['-P', `home:${home}`, '-P', `temp:${workDir(job)}`];
+
+// Pieces kept for a retry go once their download is removed from the list, or after a week.
+function sweepWorkDirs() {
+  const root = path.join(STATE_DIR, 'tmp');
+  let ids = [];
+  try { ids = fs.readdirSync(root); } catch { return; }
+  for (const id of ids) {
+    const j = ID_RE.test(id) ? readJob(id) : null;
+    if (j && (ACTIVE.has(j.status) || Date.now() - (j.updatedAt || 0) < 7 * 24 * 3600 * 1000)) continue;
+    fs.rmSync(path.join(root, id), { recursive: true, force: true });
+  }
+}
+
 async function work(id) {
   const job = readJob(id);
   if (!job) return;
+  sweepWorkDirs();
   process.on('SIGTERM', () => process.exit(0));
   job.pid = process.pid;
   job.ytdlp = (spawnSync(BIN.ytdlp, ['--version'], { env: ENV, encoding: 'utf8' }).stdout || '').trim();
@@ -801,8 +822,6 @@ async function work(id) {
     // Cover picture, title, author, date and description inside the file.
     '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg',
     '--concurrent-fragments', '8',
-    // Each download works in its own folder, so two downloads can never write the same file.
-    '-P', `temp:${path.join(STATE_DIR, 'tmp', job.id)}`,
   ];
 
   if (job.playlist) return workPlaylist(job, common, dir);
@@ -832,7 +851,7 @@ async function work(id) {
       if (subs) job.subs = `${langName(subs.key)}${subs.auto ? ' (automatic)' : ''}`;
       args = [
         ...(subs ? [subs.auto ? '--write-auto-subs' : '--write-subs', '--sub-langs', subs.key, '--convert-subs', 'srt', '--embed-subs'] : []),
-        '-o', path.join(dir.replace(/%/g, '%%'), '%(title).120B.%(ext)s'),
+        '-o', '%(title).120B.%(ext)s', ...placeArgs(job, dir),
         '--load-info-json', infoFile,
         // Big sites (YouTube...) already serve fast and dislike many connections: aria2 only for plain files.
         ...(info.extractor_key === 'Generic' ? speedArgs() : []),
@@ -849,7 +868,7 @@ async function work(id) {
     } else {
       // A bare stream only knows the server's file id as its title: write the page's title instead.
       const titleTag = ['--replace-in-metadata', 'title', '^.*$', job.title.replace(/\\/g, '\\\\')];
-      args = [...speedArgs(), ...titleTag, ...src.headers, '-o', path.join(dir.replace(/%/g, '%%'), `${job.title.replace(/%/g, '%%')}.%(ext)s`), src.url];
+      args = [...speedArgs(), ...titleTag, ...src.headers, '-o', `${job.title.replace(/%/g, '%%')}.%(ext)s`, ...placeArgs(job, dir), src.url];
       r = await runYtdlp(job, [...common, ...args], src.label);
     }
     if (readJob(id)?.status === 'cancelled') return;
@@ -864,7 +883,7 @@ async function work(id) {
       job.file = null;
     }
     if (r.code === 0) {
-      fs.rmSync(path.join(STATE_DIR, 'tmp', job.id), { recursive: true, force: true });
+      fs.rmSync(workDir(job), { recursive: true, force: true });
       Object.assign(job, { status: 'done', step: 'Done', percent: 100, speed: 0, eta: 0 });
       writeJob(job);
       log('done', job.title);
@@ -889,7 +908,7 @@ async function work(id) {
 // Subtitles alone: an .srt file in the video's language, and no video. The page is tried first,
 // then the streams, which sometimes carry their own subtitle tracks.
 async function workSubs(job, dir) {
-  const tmp = path.join(STATE_DIR, 'tmp', job.id);
+  const tmp = workDir(job);
   const infoFile = path.join(STATE_DIR, `${job.id}.info.json`);
   let error = 'This site offers no subtitles for this video';
   for (const src of sources(job)) {
@@ -930,7 +949,6 @@ async function workSubs(job, dir) {
 // does not stop the rest.
 async function workPlaylist(job, common, dir) {
   const folder = path.join(dir, safeName(job.playlist.title || job.title));
-  const folderTpl = folder.replace(/%/g, '%%');
   const lang = (job.lang || '').split('-')[0];
   const only = job.quality === 'subs';
   const subs = only || (job.subtitles && job.quality !== 'audio')
@@ -940,7 +958,7 @@ async function workPlaylist(job, common, dir) {
   job.items = job.playlist.count;
   job.file = folder;
   const args = [...common.filter((a) => a !== '--no-playlist'), '--yes-playlist', '--ignore-errors', '--download-archive',
-    path.join(folder, '.tape-archive'), ...subs, '-o', path.join(folderTpl, '%(playlist_index)03d - %(title).100B.%(ext)s'), job.pageUrl];
+    path.join(folder, '.tape-archive'), ...subs, '-o', '%(playlist_index)03d - %(title).100B.%(ext)s', ...placeArgs(job, folder), job.pageUrl];
   if (only) {
     // No video, so nothing to put inside one.
     for (const flag of ['--embed-metadata', '--embed-thumbnail']) args.splice(args.indexOf(flag), 1);
@@ -951,7 +969,7 @@ async function workPlaylist(job, common, dir) {
   if (titleArgIdx > 0) args.splice(titleArgIdx - 1, 2); // keep the playlist's name as the title
   const r = await runYtdlp(job, args, 'Downloading');
   if (readJob(job.id)?.status === 'cancelled') return;
-  fs.rmSync(path.join(STATE_DIR, 'tmp', job.id), { recursive: true, force: true });
+  fs.rmSync(workDir(job), { recursive: true, force: true });
   const failed = job.failedItems || 0;
   const got = Math.max(0, (job.items || 0) - failed);
   if (got === 0 && r.code !== 0) {

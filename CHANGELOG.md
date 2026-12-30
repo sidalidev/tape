@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.6
+
+**Improved**
+- Your download folder only shows finished files. The pieces of a download (the original stream, the cover picture, the unfinished file) stay in Tape's own folder until it is done.
+- Removing a download from the list also deletes the pieces kept to resume it. Pieces left behind are deleted after a week.
+
 ## 0.5.5
 
 **Improved**
