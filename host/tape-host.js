@@ -273,8 +273,8 @@ function chooseFolder(current) {
 }
 
 function grab(msg) {
-  if (!/^https?:\/\//.test(msg.pageUrl || '')) return { ok: false, error: 'Not a web page' };
-  if (YT_LISTING.test(msg.pageUrl)) return { ok: false, error: NOT_A_VIDEO };
+  if (!/^https?:\/\//.test(msg.pageUrl || '')) { log('grab refused: not a web page', typeof msg.pageUrl); return { ok: false, error: 'Not a web page' }; }
+  if (YT_LISTING.test(msg.pageUrl)) { log('grab refused: a listing page'); return { ok: false, error: NOT_A_VIDEO }; }
   const running = allJobs().find((j) => j.pageUrl === msg.pageUrl && ACTIVE.has(j.status));
   if (running) return { ok: true, id: running.id, already: true };
   const job = {
@@ -347,8 +347,12 @@ async function handle(msg) {
       return { ok: true };
     }
     case 'choose-folder': return chooseFolder(msg.dir);
-    case 'check-update': return checkUpdate(msg.version);
-    case 'update': return selfUpdate();
+    case 'check-update':
+      // The browser running an older copy than the files on disk: worth a line, it should reload soon.
+      if (String(msg.version) !== currentVersion()) log('extension runs', String(msg.version).slice(0, 20), 'while the files are', currentVersion());
+      return checkUpdate(msg.version);
+    case 'update': log('extension asks to update'); return selfUpdate();
+    case 'note': log('extension:', String(msg.text || '').slice(0, 300)); return { ok: true };
     case 'ping': return { ok: true, ytdlp: (spawnSync(BIN.ytdlp, ['--version'], { env: ENV, encoding: 'utf8' }).stdout || '').trim() };
     default: return { ok: false, error: 'Unknown command' };
   }

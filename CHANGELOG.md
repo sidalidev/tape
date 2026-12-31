@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1
+
+**Improved**
+- The Save button on videos no longer depends on the browser saying which tab it sits in: Tape reads the tab itself.
+- When saving cannot start, the button says why (point at it for the whole message), and the reason is written to Tape's log.
+- A download followed by the Save button is no longer reported as failed when the helper misses one answer.
+- The button stays inside small players instead of running past their edge.
+
 ## 0.6.0
 
 **New**

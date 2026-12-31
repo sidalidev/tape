@@ -31,6 +31,7 @@
     .tape { position: fixed; top: 0; left: 0; z-index: 2147483647; display: flex; align-items: center; gap: 2px; height: 34px; padding: 3px;
       border-radius: 999px; background: ${COPPER}; color: #fff; font: 600 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       box-shadow: 0 2px 10px rgba(0,0,0,.28); opacity: 0; transform-origin: top right; pointer-events: none;
+      max-width: min(360px, calc(100vw - 16px)); box-sizing: border-box;
       transition: opacity .18s ease, scale .28s cubic-bezier(.34,1.4,.64,1); scale: .9; }
     .tape.on { opacity: 1; scale: 1; pointer-events: auto; }
     button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 8px; border-radius: 999px; cursor: pointer;
@@ -44,7 +45,8 @@
     .choice, .status { display: none; align-items: center; gap: 2px; }
     .menu .main { display: none; } .menu .choice { display: flex; }
     .saving .main, .done .main, .failed .main { display: none; }
-    .saving .status, .done .status, .failed .status { display: flex; padding: 0 12px 0 8px; gap: 7px; }
+    .saving .status, .done .status, .failed .status { display: flex; padding: 0 12px 0 8px; gap: 7px; min-width: 0; }
+    .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .choice button { padding: 0 12px; }
     .choice .sep { width: 1px; height: 16px; background: rgba(255,255,255,.35); }
     .ok { display: none; stroke-width: 2.4; }
@@ -87,6 +89,7 @@
 
   function setState(s, text = '') {
     state = s;
+    if (s !== 'failed') ui.title = '';
     ui.className = `tape on ${s}`;
     ui.querySelector('.text').textContent = text;
     position();
@@ -133,8 +136,10 @@
       setState('saving', res.already ? 'Already saving' : 'Saving…');
     } catch (e) {
       const gone = /context invalidated/i.test(e.message || '');
-      setState('failed', gone ? 'Tape was updated: reload this page' : 'Could not save, open Tape');
-      hideSoon(5000);
+      console.warn('[Tape] could not save:', e.message || e);
+      setState('failed', gone ? 'Tape was updated: reload this page' : `Not saved: ${e.message || 'open Tape'}`);
+      ui.title = e.message || '';
+      hideSoon(6000);
     }
   }
 
@@ -145,7 +150,7 @@
       jobId = null;
       hideSoon(3500);
     } else if (msg.status === 'failed' || msg.status === 'cancelled') {
-      setState('failed', msg.status === 'failed' ? 'Could not save, open Tape' : 'Cancelled');
+      setState('failed', msg.status === 'failed' ? 'Not saved: open Tape to see why' : 'Cancelled');
       jobId = null;
       hideSoon(5000);
     } else {

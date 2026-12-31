@@ -10,6 +10,8 @@ const VERSION = chrome.runtime.getManifest().version;
 
 const key = (tabId) => `media:${tabId}`;
 const call = (msg) => chrome.runtime.sendNativeMessage(HOST, msg);
+// What went wrong in here goes to the helper's log (Tape.log), where it can be read.
+const note = (text) => call({ cmd: 'note', text: String(text).slice(0, 300) }).catch(() => {});
 
 // Which browser we run in, so yt-dlp reads the right cookie store.
 async function browserName() {
@@ -132,9 +134,13 @@ async function watch() {
   if (watching) return;
   watching = true;
   try {
+    let misses = 0;
     for (;;) {
       const res = await call({ cmd: 'status' }).catch(() => null);
-      await relay(res?.jobs || []);
+      // A helper that does not answer once is not the end of the downloads: ask again a few times.
+      if (!res?.ok && ++misses < 5) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      misses = 0;
+      await relay(res?.ok ? res.jobs || [] : null);
       const active = (res?.jobs || []).filter((j) => ACTIVE.has(j.status));
       if (!active.length) {
         const last = res?.jobs?.[0];
@@ -161,6 +167,7 @@ async function track(id, tabId, frameId) {
   watch();
 }
 async function relay(jobs) {
+  if (!jobs) return; // the helper did not answer this time: no news is not a failure
   const { tracked = {} } = await chrome.storage.session.get('tracked');
   const ids = Object.keys(tracked);
   if (!ids.length) return;
@@ -238,10 +245,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     try {
       if (msg.type === 'grab') {
         reply(await grabTab(await chrome.tabs.get(msg.tabId), msg.quality, msg.playlist, msg.stream));
-      } else if (msg.type === 'quick-grab' && sender.tab) {
-        // From the Save button drawn on a video.
-        const res = await grabTab(sender.tab, msg.quality === 'audio' ? 'audio' : '1080');
-        if (res?.ok && res.id) await track(res.id, sender.tab.id, sender.frameId || 0);
+      } else if (msg.type === 'quick-grab') {
+        // From the Save button drawn on a video: the tab it sits in, read again so its address is current.
+        const tab = sender.tab?.id != null ? await chrome.tabs.get(sender.tab.id).catch(() => sender.tab) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+        if (!tab?.url) throw new Error('This tab could not be read');
+        const res = await grabTab(tab, msg.quality === 'audio' ? 'audio' : '1080');
+        if (!res?.ok) note(`Save button: ${res?.error || 'no answer from the helper'}`);
+        if (res?.ok && res.id) await track(res.id, tab.id, sender.frameId || 0);
         reply(res);
       } else if (msg.type === 'streams-info') {
         reply(await call({ cmd: 'streams-info', media: await streamsOf(msg.tabId), ...(await context()) }));
@@ -260,6 +270,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         reply(await call({ cmd: 'open-folder', dir: outDir }));
       } else if (msg.type === 'update') {
         reply(await applyUpdate());
+      } else if (!msg.payload?.cmd) {
+        throw new Error(`Unknown request: ${msg.type}`);
       } else {
         const res = await call(msg.payload);
         if (msg.payload.cmd === 'status' && res?.ok) chrome.storage.session.set({ lastStatus: res.jobs });
@@ -267,6 +279,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         reply(res);
       }
     } catch (e) {
+      note(`${msg.type}: ${e?.message || e}`);
       reply({ ok: false, error: e?.message || String(e) });
     }
   })();
